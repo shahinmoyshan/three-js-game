@@ -44,7 +44,7 @@ export class Renderer {
     this.webgl.toneMapping = THREE.ACESFilmicToneMapping
     this.webgl.toneMappingExposure = 1
     this.webgl.shadowMap.enabled = true
-    this.webgl.shadowMap.type = THREE.PCFSoftShadowMap
+    this.webgl.shadowMap.type = THREE.PCFShadowMap
 
     this.webgl.domElement.setAttribute('aria-label', 'Game viewport')
     this.container.appendChild(this.webgl.domElement)

@@ -112,6 +112,7 @@ interface BindingValue {
 export class InputManager {
   private actionMap: Map<string, Binding[]>
   private readonly heldKeys = new Set<string>()
+  private readonly pendingKeys = new Set<string>()
   private readonly actionListeners = new Set<ActionListener>()
 
   /** False while a menu overlay owns the keyboard, so native focus works. */
@@ -172,6 +173,8 @@ export class InputManager {
         nextSources.set(action, source)
       }
     }
+
+    this.pendingKeys.clear()
 
     const pressedNow: string[] = []
     const releasedNow: string[] = []
@@ -265,6 +268,7 @@ export class InputManager {
     this.gameplayActive = active
     if (!active) {
       this.heldKeys.clear()
+      this.pendingKeys.clear()
       this.values.clear()
       this.previousValues.clear()
       this.sources.clear()
@@ -306,6 +310,7 @@ export class InputManager {
     document.removeEventListener('visibilitychange', this.handleVisibilityChange)
     this.actionListeners.clear()
     this.heldKeys.clear()
+    this.pendingKeys.clear()
   }
 
   private emit(event: ActionEvent): void {
@@ -326,7 +331,7 @@ export class InputManager {
     switch (binding.type) {
       case 'key':
         return {
-          value: this.heldKeys.has(binding.code) ? 1 : 0,
+          value: this.heldKeys.has(binding.code) || this.pendingKeys.has(binding.code) ? 1 : 0,
           source: 'keyboard',
         }
 
@@ -357,7 +362,8 @@ export class InputManager {
   private isEditableTarget(target: EventTarget | null): boolean {
     if (!(target instanceof HTMLElement)) return false
     if (target.isContentEditable) return true
-    return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT'
+    if (target instanceof HTMLInputElement) return !NON_TEXT_INPUT_TYPES.has(target.type)
+    return target.tagName === 'TEXTAREA' || target.tagName === 'SELECT'
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
@@ -369,6 +375,7 @@ export class InputManager {
     if (event.repeat) return
     this.lastSource = 'keyboard'
     this.heldKeys.add(event.code)
+    this.pendingKeys.add(event.code)
   }
 
   private readonly handleKeyUp = (event: KeyboardEvent): void => {
@@ -381,10 +388,14 @@ export class InputManager {
   private readonly handleBlur = (): void => {
     // Without this a key held while the window loses focus would stay stuck.
     this.heldKeys.clear()
+    this.pendingKeys.clear()
   }
 
   private readonly handleVisibilityChange = (): void => {
-    if (document.hidden) this.heldKeys.clear()
+    if (document.hidden) {
+      this.heldKeys.clear()
+      this.pendingKeys.clear()
+    }
   }
 
   private readonly handleGamepadConnected = (event: GamepadEvent): void => {
@@ -395,6 +406,19 @@ export class InputManager {
     console.info(`[input] Gamepad disconnected: ${event.gamepad.id}`)
   }
 }
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  'button',
+  'checkbox',
+  'color',
+  'file',
+  'hidden',
+  'image',
+  'radio',
+  'range',
+  'reset',
+  'submit',
+])
 
 function applyDeadzone(value: number): number {
   if (value <= GAMEPAD_DEADZONE) return 0

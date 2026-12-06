@@ -98,17 +98,21 @@ export class DebugPanel {
 
     this.colliderToggle.addEventListener('change', () => {
       this.onToggleColliders(this.colliderToggle.checked)
+      this.colliderToggle.blur()
     })
     this.freeFlyToggle.addEventListener('change', () => {
       this.onToggleFreeFly(this.freeFlyToggle.checked)
+      this.freeFlyToggle.blur()
     })
     this.query<HTMLButtonElement>('.debug-panel__hide').addEventListener('click', () => this.hide())
 
     // Controls should never keep keyboard focus; Space is a gameplay key.
-    this.root.addEventListener('pointerup', () => {
+    const blurFocusedChild = (): void => {
       const active = document.activeElement
       if (active instanceof HTMLElement && this.root.contains(active)) active.blur()
-    })
+    }
+    this.root.addEventListener('pointerup', blurFocusedChild)
+    this.root.addEventListener('click', blurFocusedChild)
 
     document.body.appendChild(this.root)
   }

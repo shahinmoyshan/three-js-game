@@ -4,7 +4,7 @@ A small, cinematic side-scrolling puzzle-platformer built with three.js. The pla
 
 ---
 
-## 1. Game Overview
+## 1. Game Overview ✅
 
 ### Design Pillars
 

@@ -14,7 +14,7 @@ Goal: Audit the game end-to-end, fix the `THREE.WebGLProgram: Shader Error 0 - V
 Verify: `npm run typecheck`
 Checkpoint: yes
 
-### Step 1.2 — Fix `colorCorrectionPass`, `vignettePass`, and `EffectComposer` output chain in `src/main.ts`
+### Step 1.2 — Fix `colorCorrectionPass`, `vignettePass`, and `EffectComposer` output chain in `src/main.ts` ✅
 - Fix the GLSL type mismatch in `colorCorrectionPass` (`src/main.ts`) by changing `mix(gray, color, uSaturation)` to `mix(vec3(gray), color, uSaturation)` so the fragment shader compiles cleanly in WebGL.
 - Fix `vignettePass` (`src/main.ts`) by adding `tDiffuse: { value: null }` to `uniforms`, declaring `uniform sampler2D tDiffuse`, sampling `texture2D(tDiffuse, vUv)`, and applying the vignette darkening factor to `texel.rgb` instead of overwriting the screen with a solid gradient.
 - Import and append `OutputPass` from `three/examples/jsm/postprocessing/OutputPass.js` at the end of the `EffectComposer` pass chain so `ACESFilmicToneMapping` and `SRGBColorSpace` conversion are applied properly to the `HalfFloatType` composer buffer.

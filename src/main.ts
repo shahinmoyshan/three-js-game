@@ -3,6 +3,7 @@ import './styles.css'
 import { GameLoop } from './core/loop'
 import { Renderer } from './core/renderer'
 import { Player } from './entities/player'
+import { Companion } from './entities/companion'
 import { DebugPanel } from './ui/debug-panel'
 import { InputManager } from './core/input'
 import { CameraRig, FreeFlyCamera } from './core/camera'
@@ -41,6 +42,14 @@ addLighting(scene)
     } })
     scene.add(player.mesh)
 
+    const companion = new Companion({ spawn: { x: loadResult.spawn.x - 3, y: loadResult.spawn.y }, tuning: {
+      followDistance: 3.0,
+      followHeightOffset: 0.5,
+    } })
+    scene.add(companion.mesh)
+    scene.userData = scene.userData || {}
+    scene.userData.companion = companion
+
     const cameraRig = new CameraRig()
     cameraRig.setBounds(loadResult.cameraBounds)
     cameraRig.snapTo(player.position.x, player.position.y, player.velocity.x)
@@ -71,18 +80,29 @@ addLighting(scene)
       }
     })
 
+    // Companion reference available via scene.userData.companion
+
     const loop = new GameLoop({
       onFrame: () => { input.update() },
-      onFixedUpdate: (delta) => { if (!freeFly.enabled) player.update(delta, { colliders: loadResult.colliders }, input)
+      onFixedUpdate: (delta) => {
+        if (!freeFly.enabled) player.update(delta, { colliders: loadResult.colliders }, input)
         playerColliderBox.min.set(player.position.x - player.halfWidth, player.position.y - player.halfHeight, -0.4)
         playerColliderBox.max.set(player.position.x + player.halfWidth, player.position.y + player.halfHeight, 0.4)
-        freeFly.update(delta) },
+
+        // Update companion with player position
+        if (companion) {
+          companion.update(delta, input, player.position)
+        }
+
+        freeFly.update(delta)
+      },
       onRender: (_alpha, frameDelta) => {
         if (!freeFly.enabled) { cameraRig.follow(player.position.x, player.position.y, player.velocity.x, frameDelta) }
         renderer.render(scene, cameraRig.camera)
         const { calls, triangles } = renderer.webgl.info.render
         const crouchState = player.isCrouching ? 'crouching' : 'standing'
-        debugPanel.setStats({ fps: loop.stats.fps, updatesPerSecond: loop.stats.updatesPerSecond, frameTimeMs: frameDelta * 1000, drawCalls: calls, triangles, playerState: describePlayer(player), crouchState })
+        const companionState = companion ? 'active' : 'none'
+        debugPanel.setStats({ fps: loop.stats.fps, updatesPerSecond: loop.stats.updatesPerSecond, frameTimeMs: frameDelta * 1000, drawCalls: calls, triangles, playerState: describePlayer(player), crouchState, companionState })
       },
     })
     loop.start()
@@ -129,7 +149,8 @@ function fallbackSetup() {
       renderer.render(scene, cameraRig.camera)
       const { calls, triangles } = renderer.webgl.info.render
       const crouchState = player.isCrouching ? 'crouching' : 'standing'
-      debugPanel.setStats({ fps: loop.stats.fps, updatesPerSecond: loop.stats.updatesPerSecond, frameTimeMs: frameDelta * 1000, drawCalls: calls, triangles, playerState: describePlayer(player), crouchState })
+      const companionState = scene.userData?.companion ? 'active' : 'none'
+      debugPanel.setStats({ fps: loop.stats.fps, updatesPerSecond: loop.stats.updatesPerSecond, frameTimeMs: frameDelta * 1000, drawCalls: calls, triangles, playerState: describePlayer(player), crouchState, companionState })
     },
   })
   loop.start()

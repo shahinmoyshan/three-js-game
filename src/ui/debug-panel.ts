@@ -8,6 +8,8 @@ export interface DebugStats {
   playerState: string
   /** Crouch state: "crouching" or "standing". */
   crouchState: string
+  /** Companion status: "active" or "none". */
+  companionState: string
 }
 
 export interface DebugPanelOptions {

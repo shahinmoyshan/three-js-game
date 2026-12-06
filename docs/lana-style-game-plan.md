@@ -123,7 +123,7 @@ A small, cinematic side-scrolling puzzle-platformer built with three.js. The pla
 
 ---
 
-## Step 4: Companion
+## Step 4: Companion ✅
 
 **Goal:** a helpful partner that makes puzzles feel collaborative.
 

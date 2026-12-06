@@ -8,23 +8,154 @@ const DEFAULT_FOV = 34
 const DEFAULT_NEAR = 0.1
 const DEFAULT_FAR = 160
 
+/** How high above the look-at point the camera sits. */
+const CAMERA_HEIGHT = 1.2
+const CAMERA_DISTANCE = 9.5
+
+/**
+ * The camera focus stays inside this rectangle. Authored by the level so the
+ * rig never shows past the playable space; the rig clamps the *look-at point*,
+ * not the camera position, which keeps the framing stable at any aspect ratio.
+ */
+export interface CameraBounds {
+  minX: number
+  maxX: number
+  minY: number
+  maxY: number
+}
+
+export interface CameraFollowOptions {
+  /** Vertical offset from the followed target to the look-at point. */
+  heightOffset?: number
+  /** Pixels-per-second of velocity translated into horizontal look-ahead units. */
+  lookAheadScale?: number
+  /** Maximum look-ahead distance in world units. */
+  maxLookAhead?: number
+  /** Higher values catch up to the target faster (horizontal). */
+  sharpness?: number
+  /** Vertical catch-up is deliberately softer than horizontal. */
+  verticalSharpness?: number
+  /** Higher values make the look-ahead react faster to direction changes. */
+  lookAheadSharpness?: number
+}
+
+const DEFAULT_FOLLOW: Required<CameraFollowOptions> = {
+  heightOffset: 0.5,
+  lookAheadScale: 0.24,
+  maxLookAhead: 2,
+  sharpness: 8,
+  verticalSharpness: 5,
+  lookAheadSharpness: 3.5,
+}
+
 /**
  * The gameplay camera. A narrow field of view keeps the scene readable as a
  * stage; sitting slightly above the target adds the shallow 2.5D perspective.
+ *
+ * The rig follows a target with frame-rate-independent smoothing, leads the
+ * target in its movement direction, and keeps the focus inside level bounds.
  */
 export class CameraRig {
   readonly camera: THREE.PerspectiveCamera
 
-  constructor() {
+  private readonly followOptions: Required<CameraFollowOptions>
+  private readonly focus = new THREE.Vector3(0, 1.25, 0)
+  private bounds: CameraBounds | null = null
+  private lookAhead = 0
+  private hasTarget = false
+
+  constructor(options: CameraFollowOptions = {}) {
+    this.followOptions = { ...DEFAULT_FOLLOW, ...options }
+
     this.camera = new THREE.PerspectiveCamera(DEFAULT_FOV, 1, DEFAULT_NEAR, DEFAULT_FAR)
-    this.camera.position.set(0, 2.4, 9.5)
-    this.camera.lookAt(0, 1.2, 0)
+    this.applyTransform()
   }
 
   resize({ width, height }: ViewportSize): void {
     this.camera.aspect = Math.max(width, 1) / Math.max(height, 1)
     this.camera.updateProjectionMatrix()
   }
+
+  setBounds(bounds: CameraBounds): void {
+    this.bounds = bounds
+    this.clampFocus()
+    this.applyTransform()
+  }
+
+  /** Immediately places the rig on the target, skipping smoothing. */
+  snapTo(targetX: number, targetY: number, velocityX = 0): void {
+    this.lookAhead = this.computeLookAhead(velocityX)
+    this.focus.set(
+      targetX + this.lookAhead,
+      targetY + this.followOptions.heightOffset,
+      0,
+    )
+    this.clampFocus()
+    this.hasTarget = true
+    this.applyTransform()
+  }
+
+  /**
+   * Call once per rendered frame with the simulation target. Visual smoothing
+   * uses the real frame delta so the camera remains fluid at any refresh rate.
+   */
+  follow(targetX: number, targetY: number, velocityX: number, delta: number): void {
+    if (!this.hasTarget) {
+      this.snapTo(targetX, targetY, velocityX)
+      return
+    }
+
+    const dt = Math.max(delta, 0)
+    const { heightOffset, sharpness, verticalSharpness, lookAheadSharpness } =
+      this.followOptions
+
+    this.lookAhead = damp(
+      this.lookAhead,
+      this.computeLookAhead(velocityX),
+      lookAheadSharpness,
+      dt,
+    )
+
+    const desired = this.clampValues(targetX + this.lookAhead, targetY + heightOffset)
+    this.focus.x = damp(this.focus.x, desired.x, sharpness, dt)
+    this.focus.y = damp(this.focus.y, desired.y, verticalSharpness, dt)
+
+    // Smoothing can overshoot past a bound; clamp the result as well.
+    this.clampFocus()
+    this.applyTransform()
+  }
+
+  private computeLookAhead(velocityX: number): number {
+    return THREE.MathUtils.clamp(
+      velocityX * this.followOptions.lookAheadScale,
+      -this.followOptions.maxLookAhead,
+      this.followOptions.maxLookAhead,
+    )
+  }
+
+  private clampValues(x: number, y: number): { x: number; y: number } {
+    if (!this.bounds) return { x, y }
+    return {
+      x: THREE.MathUtils.clamp(x, this.bounds.minX, this.bounds.maxX),
+      y: THREE.MathUtils.clamp(y, this.bounds.minY, this.bounds.maxY),
+    }
+  }
+
+  private clampFocus(): void {
+    const clamped = this.clampValues(this.focus.x, this.focus.y)
+    this.focus.x = clamped.x
+    this.focus.y = clamped.y
+  }
+
+  private applyTransform(): void {
+    this.camera.position.set(this.focus.x, this.focus.y + CAMERA_HEIGHT, CAMERA_DISTANCE)
+    this.camera.lookAt(this.focus.x, this.focus.y, 0)
+  }
+}
+
+/** Frame-rate-independent exponential smoothing toward a target. */
+function damp(current: number, target: number, sharpness: number, delta: number): number {
+  return target + (current - target) * Math.exp(-sharpness * delta)
 }
 
 export interface FreeFlyOptions {

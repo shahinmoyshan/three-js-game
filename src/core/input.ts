@@ -66,6 +66,10 @@ export const DEFAULT_ACTION_MAP: ActionMap = {
     { type: 'key', code: 'ShiftRight' },
     { type: 'gamepadButton', index: 7 },
   ],
+  respawn: [
+    { type: 'key', code: 'KeyR' },
+    { type: 'gamepadButton', index: 9 },
+  ],
   freeFlyUp: [
     { type: 'key', code: 'KeyE' },
     { type: 'gamepadButton', index: 4 },

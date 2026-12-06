@@ -6,17 +6,9 @@ import { ColliderDebugView } from './core/debug-draw'
 import { InputManager } from './core/input'
 import { GameLoop } from './core/loop'
 import { Renderer } from './core/renderer'
+import { Player } from './entities/player'
+import { createTestRoom } from './levels/test-room'
 import { DebugPanel } from './ui/debug-panel'
-
-/**
- * Step 0 grey-box stage. Everything here is temporary scaffolding that the
- * level pipeline (Step 2) will replace with authored level data.
- */
-interface Stage {
-  cube: THREE.Group
-  cubePlaceholder: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>
-  groundMaterial: THREE.MeshStandardMaterial
-}
 
 const ASSET_MANIFEST: AssetManifest = {
   models: {
@@ -36,33 +28,75 @@ if (!container) throw new Error('Missing #app element in index.html')
 // Runtime plumbing ---------------------------------------------------------
 
 const renderer = new Renderer({ container })
-const cameraRig = new CameraRig()
-renderer.onResize((size) => cameraRig.resize(size))
 
 const scene = new THREE.Scene()
-scene.background = new THREE.Color(0x0b1114)
-scene.fog = new THREE.Fog(0x0b1114, 20, 48)
+scene.background = new THREE.Color(0x101b20)
+scene.fog = new THREE.Fog(0x101b20, 24, 55)
+addLighting(scene)
 
-const stage = createStage(scene)
+const room = createTestRoom()
+scene.add(room.root)
+
+const player = new Player({ spawn: room.spawn, deathY: room.deathY })
+scene.add(player.mesh)
+
+const cameraRig = new CameraRig()
+cameraRig.setBounds(room.cameraBounds)
+cameraRig.snapTo(player.position.x, player.position.y, player.velocity.x)
+renderer.onResize((size) => cameraRig.resize(size))
 
 const input = new InputManager()
 const freeFly = new FreeFlyCamera(cameraRig.camera, renderer.canvas, input)
 
+// Debug tooling ------------------------------------------------------------
+
 const colliders = new ColliderDebugView()
 scene.add(colliders.root)
-const cubeCollider = colliders.register('test-cube')
-cubeCollider.setFromObject(stage.cube)
+
+const playerCollider = colliders.register('player', new THREE.Box3(), 0xffcf7a)
+for (const [index, collider] of room.colliders.entries()) {
+  colliders.register(
+    `room-${index}`,
+    new THREE.Box3(
+      new THREE.Vector3(collider.minX, collider.minY, -0.6),
+      new THREE.Vector3(collider.maxX, collider.maxY, 0.6),
+    ),
+  )
+}
+
+const syncPlayerCollider = (): void => {
+  playerCollider.min.set(
+    player.position.x - player.halfWidth,
+    player.position.y - player.halfHeight,
+    -0.4,
+  )
+  playerCollider.max.set(
+    player.position.x + player.halfWidth,
+    player.position.y + player.halfHeight,
+    0.4,
+  )
+}
+syncPlayerCollider()
+
+let lastRespawnCount = player.respawnCount
 
 const setFreeFly = (enabled: boolean): void => {
   freeFly.setEnabled(enabled)
-  debugPanel.setFreeFlyChecked(freeFly.enabled)
 }
 
 const debugPanel = new DebugPanel({
   onToggleColliders: (visible) => colliders.setVisible(visible),
   onToggleFreeFly: setFreeFly,
 })
-freeFly.onChange = (enabled) => debugPanel.setFreeFlyChecked(enabled)
+
+freeFly.onChange = (enabled) => {
+  debugPanel.setFreeFlyChecked(enabled)
+  if (!enabled) {
+    // Free-fly restored its saved transform; snap straight to the player
+    // instead of letting the follow rig sweep across the room.
+    cameraRig.snapTo(player.position.x, player.position.y, player.velocity.x)
+  }
+}
 
 input.onAction((event) => {
   debugPanel.setLastInput(`${event.phase} · ${event.action} · ${event.source}`)
@@ -79,25 +113,32 @@ input.onAction((event) => {
 
 // Game loop ----------------------------------------------------------------
 
-let elapsed = 0
-
 const loop = new GameLoop({
   onFrame: () => {
     input.update()
   },
 
   onFixedUpdate: (delta) => {
-    elapsed += delta
-
-    // Placeholder motion proves the fixed timestep is running.
-    stage.cube.rotation.y += delta * 0.5
-    stage.cube.position.y = 1.25 + Math.sin(elapsed * 1.7) * 0.15
-    colliders.updateFromObject('test-cube', stage.cube)
-
+    if (!freeFly.enabled) player.update(delta, room, input)
+    syncPlayerCollider()
     freeFly.update(delta)
+
+    if (player.respawnCount !== lastRespawnCount) {
+      lastRespawnCount = player.respawnCount
+      cameraRig.snapTo(player.position.x, player.position.y, player.velocity.x)
+    }
   },
 
   onRender: (_alpha, frameDelta) => {
+    if (!freeFly.enabled) {
+      cameraRig.follow(
+        player.position.x,
+        player.position.y,
+        player.velocity.x,
+        frameDelta,
+      )
+    }
+
     renderer.render(scene, cameraRig.camera)
 
     const { calls, triangles } = renderer.webgl.info.render
@@ -107,11 +148,27 @@ const loop = new GameLoop({
       frameTimeMs: frameDelta * 1000,
       drawCalls: calls,
       triangles,
+      playerState: describePlayer(),
     })
   },
 })
 
 loop.start()
+
+function describePlayer(): string {
+  const speed = Math.abs(player.velocity.x).toFixed(1)
+  const state = player.isGrounded ? 'ground' : player.velocity.y > 0 ? 'rise' : 'fall'
+  let label = `${state} ${speed}`
+
+  if (!player.isGrounded && player.coyoteRemaining > 0) {
+    label += ` · coyote ${player.coyoteRemaining.toFixed(2)}`
+  }
+  if (player.jumpBufferRemaining > 0) {
+    label += ` · buffer ${player.jumpBufferRemaining.toFixed(2)}`
+  }
+
+  return label
+}
 
 // Placeholder assets -------------------------------------------------------
 
@@ -132,94 +189,36 @@ loadAssets(ASSET_MANIFEST, {
   },
 })
   .then((assets) => {
-    const gltf = assets.models.get('testCube')
-    if (gltf) {
-      stage.cube.remove(stage.cubePlaceholder)
-      stage.cubePlaceholder.geometry.dispose()
-      stage.cubePlaceholder.material.dispose()
-
-      gltf.scene.traverse((child) => {
-        if (child instanceof THREE.Mesh) {
-          child.castShadow = true
-          child.receiveShadow = true
-        }
-      })
-      stage.cube.add(gltf.scene)
-    }
-
-    const checker = assets.textures.get('checker')
-    if (checker) {
-      checker.wrapS = THREE.RepeatWrapping
-      checker.wrapT = THREE.RepeatWrapping
-      checker.repeat.set(10, 6)
-      checker.anisotropy = renderer.webgl.capabilities.getMaxAnisotropy()
-      stage.groundMaterial.map = checker
-      stage.groundMaterial.needsUpdate = true
-    }
-
     console.info(
       `[assets] Loaded ${assets.models.size} model(s), ${assets.textures.size} texture(s), ${assets.audio.size} audio clip(s).`,
     )
     hideLoading()
   })
   .catch((error: unknown) => {
-    console.error('[assets] Asset loading failed; keeping the procedural fallback.', error)
-    if (loadingStatus) loadingStatus.textContent = 'Assets unavailable — using grey-box fallback.'
+    console.error('[assets] Asset loading failed; the grey-box room is procedural.', error)
+    if (loadingStatus) loadingStatus.textContent = 'Assets unavailable — using the procedural room.'
     hideLoading()
   })
 
-// Scene scaffolding --------------------------------------------------------
+// Scene helpers ------------------------------------------------------------
 
-function createStage(target: THREE.Scene): Stage {
-  const hemisphere = new THREE.HemisphereLight(0x9fc7e8, 0x1b262b, 1.2)
+function addLighting(target: THREE.Scene): void {
+  const hemisphere = new THREE.HemisphereLight(0xb8d4e3, 0x1a2529, 1.05)
   target.add(hemisphere)
 
-  const sun = new THREE.DirectionalLight(0xfff2dd, 2.6)
-  sun.position.set(4, 9, 7)
+  const sun = new THREE.DirectionalLight(0xfff0d8, 2.5)
+  sun.position.set(8, 18, 14)
   sun.castShadow = true
-  sun.shadow.mapSize.set(1024, 1024)
-  sun.shadow.camera.left = -8
-  sun.shadow.camera.right = 8
-  sun.shadow.camera.top = 6
-  sun.shadow.camera.bottom = -6
+  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.camera.left = -28
+  sun.shadow.camera.right = 28
+  sun.shadow.camera.top = 18
+  sun.shadow.camera.bottom = -12
   sun.shadow.camera.near = 1
-  sun.shadow.camera.far = 30
-  sun.shadow.bias = -0.0005
-  target.add(sun)
-
-  const groundMaterial = new THREE.MeshStandardMaterial({
-    color: 0x3d5661,
-    roughness: 0.95,
-    metalness: 0.02,
-  })
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(48, 28), groundMaterial)
-  ground.name = 'ground'
-  ground.rotation.x = -Math.PI / 2
-  ground.position.set(0, 0, -3)
-  ground.receiveShadow = true
-  target.add(ground)
-
-  const grid = new THREE.GridHelper(48, 48, 0x5d7c86, 0x2c414a)
-  grid.position.set(0, 0.002, -3)
-  grid.material.transparent = true
-  grid.material.opacity = 0.35
-  target.add(grid)
-
-  const cube = new THREE.Group()
-  cube.name = 'test-cube'
-  cube.position.set(0, 1.25, 0)
-  target.add(cube)
-
-  const placeholder = new THREE.Mesh(
-    new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshStandardMaterial({ color: 0x9fb9c3, roughness: 0.45, metalness: 0.08 }),
-  )
-  placeholder.name = 'test-cube-placeholder'
-  placeholder.castShadow = true
-  placeholder.receiveShadow = true
-  cube.add(placeholder)
-
-  return { cube, cubePlaceholder: placeholder, groundMaterial }
+  sun.shadow.camera.far = 70
+  sun.shadow.bias = -0.0004
+  sun.target.position.set(13, 1, 0)
+  target.add(sun, sun.target)
 }
 
 // Development cleanup ------------------------------------------------------

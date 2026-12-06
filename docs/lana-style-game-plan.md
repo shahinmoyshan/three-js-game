@@ -76,7 +76,7 @@ A small, cinematic side-scrolling puzzle-platformer built with three.js. The pla
 
 ---
 
-## Step 1: Grey-box Player
+## Step 1: Grey-box Player ✅
 
 **Goal:** a capsule that feels great to control. Do not move on until it does.
 

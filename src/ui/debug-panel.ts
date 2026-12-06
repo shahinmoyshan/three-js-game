@@ -4,6 +4,8 @@ export interface DebugStats {
   frameTimeMs: number
   drawCalls: number
   triangles: number
+  /** Compact player readout: grounded state, speed, coyote/buffer windows. */
+  playerState: string
 }
 
 export interface DebugPanelOptions {
@@ -25,6 +27,7 @@ export class DebugPanel {
   private readonly frameElement: HTMLElement
   private readonly drawCallsElement: HTMLElement
   private readonly trianglesElement: HTMLElement
+  private readonly playerElement: HTMLElement
   private readonly inputElement: HTMLElement
   private readonly colliderToggle: HTMLInputElement
   private readonly freeFlyToggle: HTMLInputElement
@@ -52,6 +55,7 @@ export class DebugPanel {
         <div><dt>Frame</dt><dd data-stat="frame">—</dd></div>
         <div><dt>Draw calls</dt><dd data-stat="draws">—</dd></div>
         <div><dt>Triangles</dt><dd data-stat="triangles">—</dd></div>
+        <div><dt>Player</dt><dd data-stat="player">—</dd></div>
       </dl>
       <p class="debug-panel__input">
         <span>Last input</span>
@@ -67,7 +71,7 @@ export class DebugPanel {
           <span>Free-fly camera <kbd>F4</kbd></span>
         </label>
       </div>
-      <p class="debug-panel__hint">WASD move · Q/E lift · Shift boost · drag to look · F4 exit</p>
+      <p class="debug-panel__hint">WASD / arrows move · Space jump · Shift sprint · R respawn · F4 free-fly</p>
     `
 
     this.fpsElement = this.query('[data-stat="fps"]')
@@ -75,6 +79,7 @@ export class DebugPanel {
     this.frameElement = this.query('[data-stat="frame"]')
     this.drawCallsElement = this.query('[data-stat="draws"]')
     this.trianglesElement = this.query('[data-stat="triangles"]')
+    this.playerElement = this.query('[data-stat="player"]')
     this.inputElement = this.query('[data-stat="input"]')
     this.colliderToggle = this.query<HTMLInputElement>('[data-toggle="colliders"]')
     this.freeFlyToggle = this.query<HTMLInputElement>('[data-toggle="freefly"]')
@@ -134,6 +139,7 @@ export class DebugPanel {
     this.frameElement.textContent = `${stats.frameTimeMs.toFixed(1)} ms`
     this.drawCallsElement.textContent = stats.drawCalls.toLocaleString()
     this.trianglesElement.textContent = stats.triangles.toLocaleString()
+    this.playerElement.textContent = stats.playerState
   }
 
   dispose(): void {

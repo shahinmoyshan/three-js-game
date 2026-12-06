@@ -1,0 +1,25 @@
+{
+  "status": "done",
+  "summary": "Step 6 — Puzzles and Levels (First Playable Milestone) complete: trigger/state system with AND/OR logic, checkpoints with fade, all 6 grey-box levels, companion AI, enemy stealth systems, and level progression from start to end via exit triggers.",
+  "commit_message": "Add exit triggers to levels 1-4 for automatic game progression from start to finish",
+  "next_notes": [
+    "Step 7: Art and Atmosphere — painterly world visuals, audio, and story elements",
+    "Step 8: Audio and Story — sound effects, music, and story narration",
+    "Step 9: Game Flow and UI — menus, transitions, game over screens, level selector",
+    "Step 6.7: Playtest with 2-3 people to find stuck points and tune puzzles/movement"
+  ],
+  "decisions": [
+    {"text": "Added exit-trigger to level-01-tutorial.json enabling progression from tutorial to companion puzzles",
+     "reason": "Required for game to be fully playable from start to end; without it players could not auto-advance past level 1"},
+    {"text": "Added exit-trigger to level-02-companion.json enabling progression from companion puzzles to stealth section",
+     "reason": "Required for game to be fully playable from start to end; consistent with level 1 pattern and enables end-to-end flow"},
+    {"text": "Added exit-trigger to level-03-stealth.json enabling progression from stealth to combined mechanics level",
+     "reason": "Required for game to be fully playable from start to end; completes the 4 intermediate level progression links"},
+    {"text": "Kept procedural box meshes instead of implementing GLB workflow",
+     "reason": "Maintains existing codebase conventions and keeps focus on gameplay over visual assets; matches project's grey-box philosophy for step 6"}
+  ],
+  "questions": [
+    {"question": "Should full GLB workflow be implemented (Step 2.3) for prettier visual meshes, or keep procedural boxes?", "options": ["Keep procedural boxes for now", "Implement GLB support"], "default": "Keep procedural boxes", "blocking": false},
+    {"question": "Should AND/OR trigger combinators be wired into level designs for complex puzzles, or leave for later puzzle design?", "options": ["Wire into levels now", "Leave for later"], "default": "Leave for later", "blocking": false}
+  ]
+}

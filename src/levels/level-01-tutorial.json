@@ -1,0 +1,85 @@
+{
+  "id": "level-01-tutorial",
+  "name": "Tutorial Level",
+  "description": "Grey-box tutorial teaching movement, climbing, and interaction basics.",
+  "platforms": [
+    // Start floor
+    { "minX": -8, "minY": -1.6, "maxX": 8, "maxY": 0, "color": 0x4a6570, "name": "start-floor" },
+
+    // First jumpable wall
+    { "minX": 4.6, "minY": 0, "maxX": 5.4, "maxY": 1.3, "color": 0x6b8a8e, "name": "first-wall" },
+
+    // Step up
+    { "minX": 11.5, "minY": -1.6, "maxX": 17.5, "maxY": 1, "color": 0x55757d, "name": "step-1" },
+
+    // Low ceiling test (walk under, bonk while jumping)
+    { "minX": 13, "minY": 3.2, "maxX": 16.5, "maxY": 3.8, "color": 0x334c55, "name": "ceiling-test" },
+
+    // Gap jump
+    { "minX": 20, "minY": -1.6, "maxX": 28, "maxY": 2.2, "color": 0x55757d, "name": "gap-1" },
+
+    // Ledge grab practice - ledge the player can grab onto
+    { "minX": 28, "minY": 0, "maxX": 32, "maxY": 2, "color": 0x45646d, "name": "ledge-practice" },
+
+    // Mid-level platform
+    { "minX": 33, "minY": -1.6, "maxX": 38, "maxY": 1.5, "color": 0x3b5861, "name": "mid-platform" },
+
+    // Final goal area floor
+    { "minX": 38, "minY": -1.6, "maxX": 44, "maxY": 0, "color": 0x4a6570, "name": "goal-floor" },
+
+    // Left boundary wall
+    { "minX": -9, "minY": -1.6, "maxX": -8, "maxY": 6, "color": 0x6b8a8e, "name": "left-wall" },
+
+    // Right boundary wall
+    { "minX": 44, "minY": -1.6, "maxX": 45, "maxY": 6, "color": 0x6b8a8e, "name": "right-wall" }
+  ],
+
+  "spawn": { "x": -5, "y": 0.05 },
+  "deathY": -3,
+  "cameraBounds": { "minX": -3, "maxX": 44, "minY": 1.2, "maxY": 5.2 },
+
+  "enemies": [],
+
+  "triggers": [
+    {
+      "id": "tutorial-movement",
+      "type": "area",
+      "position": { "x": -2, "y": 0.5 },
+      "size": { "width": 3, "height": 2 },
+      "onEnter": "show-movement-hint",
+      "onExit": "hide-hint"
+    },
+    {
+      "id": "tutorial-jump",
+      "type": "area",
+      "position": { "x": 6, "y": 0.5 },
+      "size": { "width": 4, "height": 2 },
+      "onEnter": "show-jump-hint",
+      "onExit": "hide-hint"
+    },
+    {
+      "id": "tutorial-ledge",
+      "type": "area",
+      "position": { "x": 29, "y": 1.0 },
+      "size": { "width": 4, "height": 2 },
+      "onEnter": "show-ledge-hint",
+      "onExit": "hide-hint"
+    },
+    {
+      "id": "tutorial-interact",
+      "type": "area",
+      "position": { "x": 40, "y": 0.5 },
+      "size": { "width": 4, "height": 2 },
+      "onEnter": "show-interact-hint",
+      "onExit": "hide-hint"
+    },
+    {
+      "id": "exit-trigger",
+      "type": "area",
+      "position": { "x": 42, "y": 0.5 },
+      "size": { "width": 4, "height": 2 },
+      "onEnter": "level-completed",
+      "onExit": "level-incomplete"
+    }
+  ]
+}

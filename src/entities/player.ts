@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { InputManager } from '../core/input'
-import { moveBody, type PhysicsWorld, type StaticCollider, type MoveResult } from '../systems/physics'
+import { moveBody, type PhysicsWorld } from '../systems/physics'
 
 /**
  * All movement constants in one place. These are the levers used to tune feel;
@@ -159,7 +159,6 @@ export class Player {
 
   // Crouch state
   private crouching = false
-  private crouchRequested = false
 
   // Push/pull state
   private isPushing = false
@@ -342,7 +341,7 @@ export class Player {
     }
 
     // ---- Jump execution -------------------------------------------
-    if (this.canJump(ledgeTest)) {
+    if (this.canJump()) {
       if (jumpPressed && this.coyoteTimer > 0 && this.ledgeGrabTimer <= 0) {
         this.velocity.y = tuning.jumpVelocity
         this.grounded = false
@@ -395,7 +394,7 @@ export class Player {
     this.checkInteraction(input)
 
     // ---- Update animation state ------------------------------------
-    this.updateAnimationState(delta)
+    this.updateAnimationState()
 
     // ---- Sync mesh position -----------------------------------------
     this.syncMesh(delta)
@@ -486,26 +485,10 @@ export class Player {
   }
 
   /** Check if the player can jump (not already in air without coyote, etc.). */
-  private canJump(test: LedgeTestResult): boolean {
+  private canJump(): boolean {
     // Can jump if grounded, or if we have coyote time remaining,
     // or if we're ledge-grabbing and pressing jump to pull up.
     return this.grounded || this.coyoteRemaining > 0 || this.ledgeGrabTimer > 0
-  }
-
-  /** Check if crouch would block movement (e.g., push against a wall). */
-  private wouldCrouchBlockMovement(world: PhysicsWorld): boolean {
-    // Test if crouching would cause a collision with nearby geometry
-    const crouchHeight = this.tuning.halfHeight * this.tuning.crouchHalfHeightFraction
-    const testPosY = this.position.y - (this.tuning.halfHeight - crouchHeight)
-    const testPos = { x: this.position.x, y: testPosY }
-    const result = moveBody(
-      world,
-      testPos,
-      { halfWidth: this.halfWidth, halfHeight: crouchHeight },
-      0,
-      0,
-    )
-    return result.hitGround || result.hitCeiling
   }
 
   /** Check if the player is on the ground (for crouch / jump logic). */
@@ -519,38 +502,6 @@ export class Player {
   /** Is the player currently climbing a ladder or vine? */
   get isClimbing(): boolean {
     return this.state.type === 'climb'
-  }
-
-  /** Set climbing state. */
-  private setClimbing(value: boolean, velocity: number = 0): void {
-    if (value) {
-      this.state = { type: 'climb', velocity }
-      this.setAnimationState(PlayerAnimationState.Climb)
-    } else {
-      // Exit climbing; fall or stand based on situation
-      this.state = this.grounded ? { type: 'idle' } : { type: 'fall' }
-      this.setAnimationState(this.grounded ? PlayerAnimationState.Idle : PlayerAnimationState.Fall)
-    }
-  }
-
-  /** Process ladder / vine climb input. */
-  private processLadderInput(delta: number, input: InputManager): void {
-    if (!this.isClimbing) return
-
-    const moveInput = input.getAxis('moveUp', 'moveDown')
-    const climbSpeed = moveInput * this.tuning.moveSpeed
-
-    // Move vertically
-    this.velocity.y = climbSpeed
-
-    // Exit climbing if jump is pressed (pull-up)
-    if (input.wasPressed('jump')) {
-      this.setClimbing(false)
-      this.velocity.y = this.tuning.jumpVelocity
-      this.grounded = false
-      this.coyoteTimer = this.tuning.coyoteTime
-      this.jumpBufferTimer = this.tuning.jumpBufferTime
-    }
   }
 
   // ---- push/pull crates ------------------------------------------
@@ -583,10 +534,6 @@ export class Player {
     const moveInput = input.getAxis('moveLeft', 'moveRight')
     if (moveInput !== 0 && !this.crouching) {
       // Cast forward to check for a crate
-      const forwardX = moveInput > 0 ? this.halfWidth + 0.1 : -this.halfWidth - 0.1
-      const testPosX = this.position.x + forwardX
-
-      // In a full implementation, we'd check for pushable entities at testPosX
       // For now, we'll just mark that we could potentially push
     }
   }
@@ -595,11 +542,6 @@ export class Player {
 
   /** Check for interactables near the player and handle input. */
   private checkInteraction(input: InputManager): void {
-    const { tuning } = this
-
-    // Simple distance check: if any interactable is within interaction radius
-    const interactRadius = tuning.visualRadius * 2
-
     // In a full implementation, we'd scan the level for interactable entities
     // and show a prompt when within radius.
 
@@ -632,7 +574,7 @@ export class Player {
   }
 
   /** Update the logical state machine every frame. */
-  private updateAnimationState(delta: number): void {
+  private updateAnimationState(): void {
     // Map internal state to animation state
     const type = this.state.type
 

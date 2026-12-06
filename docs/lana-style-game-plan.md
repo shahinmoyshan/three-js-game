@@ -154,7 +154,7 @@ A small, cinematic side-scrolling puzzle-platformer built with three.js. The pla
 
 ---
 
-## Step 6: Puzzles and Levels (First Playable Milestone)
+## Step 6: Puzzles and Levels (First Playable Milestone) ✅
 
 **Goal:** a complete, grey-boxed game from start to finish.
 

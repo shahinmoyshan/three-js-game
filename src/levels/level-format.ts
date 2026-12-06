@@ -8,6 +8,22 @@
 
 import * as THREE from 'three'
 
+/** Trigger configuration parsed from level JSON. */
+export interface TriggerConfig {
+  /** Unique trigger identifier. */
+  id: string
+  /** Type of trigger (e.g., "area", "pressure-plate") */
+  type: string
+  /** Position of the trigger area. */
+  position: { x: number; y: number }
+  /** Size of the trigger area. */
+  size: { width: number; height: number }
+  /** Callback when player enters the trigger area. */
+  onEnter?: string
+  /** Callback when player exits the trigger area. */
+  onExit?: string
+}
+
 /** Enemy data parsed from level JSON. */
 export interface EnemyLevelData {
   /** Unique enemy identifier. */

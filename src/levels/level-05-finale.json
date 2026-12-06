@@ -1,0 +1,80 @@
+{
+  "id": "level-05-finale",
+  "name": "Finale",
+  "description": "Grey-box finale combining all mechanics with a chase sequence and escape.",
+  "platforms": [
+    // Start floor
+    { "minX": -8, "minY": -1.6, "maxX": 8, "maxY": 0, "color": 0x4a6570, "name": "start-floor" },
+
+    // Intro area - quick tutorial recap
+    { "minX": 4.6, "minY": 0, "maxX": 5.4, "maxY": 1.3, "color": 0x6b8a8e, "name": "intro-wall" },
+
+    // Companion puzzle finale
+    { "minX": 11.5, "minY": -1.6, "maxX": 17.5, "maxY": 1, "color": 0x55757d, "name": "finale-platform-1" },
+
+    // Stealth + puzzle combo
+    { "minX": 18, "minY": -1.6, "maxX": 25, "maxY": 2.2, "color": 0x55757d, "name": "finale-platform-2" },
+
+    // Final challenge - moving platforms
+    { "minX": 26, "minY": 0, "maxX": 33, "maxY": 1.5, "color": 0x3b5861, "name": "moving-platforms" },
+
+    // Final jump and escape
+    { "minX": 34, "minY": -1.6, "maxX": 42, "maxY": 3, "color": 0x55757d, "name": "final-challenge" },
+
+    // Escape corridor
+    { "minX": 43, "minY": -1.6, "maxX": 50, "maxY": 2, "color": 0x55757d, "name": "escape-corridor" },
+
+    // Safe exit
+    { "minX": 51, "minY": -1.6, "maxX": 58, "maxY": 0, "color": 0x4a6570, "name": "exit-floor" },
+
+    // Boundaries
+    { "minX": -9, "minY": -1.6, "maxX": -8, "maxY": 6, "color": 0x6b8a8e, "name": "left-wall" },
+    { "minX": 58, "minY": -1.6, "maxX": 59, "maxY": 6, "color": 0x6b8a8e, "name": "right-wall" }
+  ],
+
+  "spawn": { "x": -5, "y": 0.05 },
+  "deathY": -3,
+  "cameraBounds": { "minX": -3, "maxX": 58, "minY": 1.2, "maxY": 5.2 },
+
+  "enemies": [
+    {
+      "id": "patrol-1",
+      "type": "patrol",
+      "spawn": { "x": 12, "y": 0.05 },
+      "waypoints": [ { "x": 12, "y": 0.05 }, { "x": 17, "y": 0.05 } ],
+      "visionRange": 15,
+      "visionAngle": 90
+    },
+    {
+      "id": "patrol-2",
+      "type": "patrol",
+      "spawn": { "x": 28, "y": 0.05 },
+      "waypoints": [ { "x": 28, "y": 0.05 }, { "x": 33, "y": 0.05 } ],
+      "visionRange": 12,
+      "visionAngle": 90
+    }
+  ],
+
+  "companionGoals": [
+    { "id": "finale-escape", "position": { "x": 51, "y": 0.05 }, "description": "Esccape with companion to the exit" }
+  ],
+
+  "triggers": [
+    {
+      "id": "companion-follow-final",
+      "type": "area",
+      "position": { "x": 18, "y": 0.5 },
+      "size": { "width": 4, "height": 2 },
+      "onEnter": "companion-final-follow",
+      "onExit": "companion-final-stop"
+    },
+    {
+      "id": "exit-trigger",
+      "type": "area",
+      "position": { "x": 55, "y": 0.5 },
+      "size": { "width": 4, "height": 2 },
+      "onEnter": "level-completed",
+      "onExit": "level-incomplete"
+    }
+  ]
+}

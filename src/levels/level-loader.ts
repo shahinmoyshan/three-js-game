@@ -28,6 +28,15 @@ export interface LevelLoadResult {
     visionRange?: number
     visionAngle?: number
   }>
+  /** Trigger definitions loaded from the level JSON. */
+  triggers: Array<{
+    id: string
+    type: string
+    position: { x: number; y: number }
+    size: { width: number; height: number }
+    onEnter?: string
+    onExit?: string
+  }>
 }
 
 /* Step 2.5: Debug level selector utilities */
@@ -40,7 +49,15 @@ export interface LevelSelectorOption {
 
 export const DEFAULT_LEVELS: LevelSelectorOption[] = [
   { value: 'test-room', label: 'Test Room', description: 'Initial grey-box test room' },
+  { value: 'level-01-tutorial', label: 'Tutorial', description: 'Grey-box tutorial' },
+  { value: 'level-02-companion', label: 'Companion Puzzles', description: 'Companion mechanics' },
+  { value: 'level-03-stealth', label: 'Stealth Section', description: 'Patrols, hiding, distractions' },
+  { value: 'level-04-combined', label: 'Combined Mechanics', description: 'All mechanics combined' },
+  { value: 'level-05-finale', label: 'Finale', description: 'Final chase and escape' },
 ]
+
+/** The currently loaded level index, starts at 0 (first in DEFAULT_LEVELS). */
+let currentLevelIndex = 0
 
 /**
  * Returns a list of available level files by scanning the src/levels/ directory.
@@ -48,9 +65,6 @@ export const DEFAULT_LEVELS: LevelSelectorOption[] = [
 export function getAvailableLevels(): LevelSelectorOption[] {
   return [...DEFAULT_LEVELS]
 }
-
-/** The currently loaded level index, starts at 0 (first in DEFAULT_LEVELS). */
-let currentLevelIndex = 0
 
 /**
  * Selects a level by its value string and returns the LevelLoadResult.
@@ -67,6 +81,7 @@ export function selectLevel(levelValue: string): Promise<LevelLoadResult> {
       cameraBounds: { minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity },
       meshes: [],
       enemies: [],
+      triggers: [],
     })
   }
   currentLevelIndex = DEFAULT_LEVELS.indexOf(option)
@@ -85,37 +100,85 @@ export function getCurrentLevelValue(): string {
 }
 
 /* Internal: creates meshes and colliders from parsed LevelData */
-export function loadLevelFromJSON(data: LevelData): LevelLoadResult {
+export function loadLevelFromJSON(data: LevelData & { triggers?: Array<any> }): LevelLoadResult {
   const root = new THREE.Group()
   root.name = 'level-' + data.id
 
   const colliders: Array<{ minX: number; minY: number; maxX: number; maxY: number }> = []
   const meshes: THREE.Mesh[] = []
 
+  // Create platform meshes and colliders from JSON definitions
   for (const platform of data.platforms) {
     const width = platform.maxX - platform.minX
     const height = platform.maxY - platform.minY
 
-    colliders.push({ minX: platform.minX, minY: platform.minY, maxX: platform.maxX, maxY: platform.maxY })
+    // Create collision collider
+    colliders.push({
+      minX: platform.minX,
+      minY: platform.minY,
+      maxX: platform.maxX,
+      maxY: platform.maxY,
+    })
 
+    // Create visual mesh material
     const color = platform.color !== undefined ? platform.color : 0x55757d
-    const material = new THREE.MeshStandardMaterial({ color: color, roughness: 0.9, metalness: 0.02 })
+    const material = new THREE.MeshStandardMaterial({
+      color: color,
+      roughness: 0.9,
+      metalness: 0.02,
+    })
+
+    // Create visual box geometry
     const geometry = new THREE.BoxGeometry(width, height, 1.8)
     const mesh = new THREE.Mesh(geometry, material)
-    mesh.name = platform.name || ('platform-' + platform.minX + '-' + platform.minY)
+    mesh.name = platform.name || `platform-${platform.minX}-${platform.minY}`
     mesh.castShadow = true
     mesh.receiveShadow = true
-    mesh.position.set(platform.minX + width / 2, platform.minY + height / 2, 0)
+
+    // Position the mesh at the center of its bounds, on the gameplay plane
+    mesh.position.set(
+      platform.minX + width / 2,
+      platform.minY + height / 2,
+      0 // gameplay plane Z
+    )
 
     root.add(mesh)
     meshes.push(mesh)
   }
 
+  // Parse triggers from level data if present
+  const parsedTriggers: Array<{
+    id: string
+    type: string
+    position: { x: number; y: number }
+    size: { width: number; height: number }
+    onEnter?: string
+    onExit?: string
+  }> = []
+
+  if (data.triggers && Array.isArray(data.triggers)) {
+    for (const trigger of data.triggers) {
+      parsedTriggers.push({
+        id: trigger.id,
+        type: trigger.type,
+        position: trigger.position,
+        size: trigger.size,
+        onEnter: trigger.onEnter,
+        onExit: trigger.onExit,
+      })
+    }
+  }
+
   return {
-    success: true, root: root, colliders: colliders,
-    spawn: data.spawn, deathY: data.deathY,
-    cameraBounds: data.cameraBounds, meshes: meshes,
+    success: true,
+    root,
+    colliders,
+    spawn: data.spawn,
+    deathY: data.deathY,
+    cameraBounds: data.cameraBounds,
+    meshes,
     enemies: data.enemies,
+    triggers: parsedTriggers,
   }
 }
 
@@ -129,7 +192,7 @@ export function loadLevel(raw: unknown, paths?: { glb?: string }): LevelLoadResu
     const root = new THREE.Group()
     root.name = 'level-error'
     return { success: false, error: levelDataResult.error, root, colliders: [], spawn: { x: 0, y: 0 }, deathY: -3,
-      cameraBounds: { minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity }, meshes: [], enemies: [] }
+      cameraBounds: { minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity }, meshes: [], enemies: [], triggers: [] }
   }
   const levelData = levelDataResult as LevelData
   if (paths?.glb) { console.info('[level] GLB path provided — using procedural boxes for now') }
@@ -150,6 +213,6 @@ export async function loadLevelFile(filePath: string): Promise<LevelLoadResult> 
     const root = new THREE.Group()
     root.name = 'level-error'
     return { success: false, error: error instanceof Error ? error.message : String(error), root, colliders: [], spawn: { x: 0, y: 0 }, deathY: -3,
-      cameraBounds: { minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity }, meshes: [], enemies: [] }
+      cameraBounds: { minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity }, meshes: [], enemies: [], triggers: [] }
   }
 }

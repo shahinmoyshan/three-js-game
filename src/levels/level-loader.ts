@@ -11,13 +11,14 @@ import type { LevelData } from './level-format'
 import { createLevelDataFromJSON } from './level-format'
 import { ToonMaterial } from '../shaders/shader-material'
 import { DEPTH_LAYERS, getZForLayer, normalizeDepthLayer } from '../levels/depth-layers'
+import type { StaticCollider } from '../systems/physics'
 
 /** Result from loading a level, before assets are fully resolved. */
 export interface LevelLoadResult {
   success: boolean
   error?: string
   root: THREE.Group
-  colliders: Array<{ minX: number; minY: number; maxX: number; maxY: number }>
+  colliders: StaticCollider[]
   spawn: { x: number; y: number }
   deathY: number
   cameraBounds: { minX: number; maxX: number; minY: number; maxY: number }
@@ -106,7 +107,7 @@ export function loadLevelFromJSON(data: LevelData & { triggers?: Array<any> }): 
   const root = new THREE.Group()
   root.name = 'level-' + data.id
 
-  const colliders: Array<{ minX: number; minY: number; maxX: number; maxY: number }> = []
+  const colliders: StaticCollider[] = []
   const meshes: THREE.Mesh[] = []
 
   // Create platform meshes and colliders from JSON definitions
@@ -120,6 +121,7 @@ export function loadLevelFromJSON(data: LevelData & { triggers?: Array<any> }): 
       minY: platform.minY,
       maxX: platform.maxX,
       maxY: platform.maxY,
+      name: platform.name,
     })
 
     // Step 7.x — Use ToonMaterial for painterly look

@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import './styles.css'
 import { GameLoop } from './core/loop'
 import { Renderer } from './core/renderer'
+import { AudioManager } from './core/audio'
 import { Player } from './entities/player'
 import { Companion } from './entities/companion'
 import { Enemy, type EnemyWaypoint, type HidingSpot } from './entities/enemies'
@@ -284,6 +285,10 @@ function initScene(container: HTMLElement) {
 
   const { renderer, scene } = initScene(container)
 
+  // Step 8.1 — Audio manager (ambient loops, music layers, one-shot SFX, volume groups)
+  const audioManager = new AudioManager()
+  scene.userData.audio = audioManager
+
   // UI overlay for trigger hints (simple DOM-based)
   const hintContainer = document.createElement('div')
   hintContainer.id = 'hint-container'
@@ -370,7 +375,7 @@ const ShaderPass = ShaderPassModule.ShaderPass
     const player = new Player({ spawn: loadResult.spawn, deathY: loadResult.deathY, tuning: {
       crouchHalfHeightFraction: 0.5,
       crouchSpeedThreshold: 0.5,
-    } })
+    }, audio: audioManager })
     scene.add(player.mesh)
 
     // Create enemies from level data
@@ -386,6 +391,7 @@ const ShaderPass = ShaderPassModule.ShaderPass
           visionAngle: enemyData.visionAngle ?? 90,
         },
         waypoints,
+        audio: audioManager,
       })
       scene.add(enemy.mesh)
       enemies.push(enemy)
@@ -395,7 +401,7 @@ const ShaderPass = ShaderPassModule.ShaderPass
     const companion = new Companion({ spawn: { x: loadResult.spawn.x - 3, y: loadResult.spawn.y }, tuning: {
       followDistance: 3.0,
       followHeightOffset: 0.5,
-    } })
+    }, audio: audioManager })
     scene.add(companion.mesh)
     scene.userData = scene.userData || {}
     scene.userData.companion = companion
@@ -699,6 +705,7 @@ const ShaderPass = ShaderPassModule.ShaderPass
           // Reset all enemies' detection and state
           enemies.forEach(e => e.resetState())
           console.info('[game] Player caught! Respawned at checkpoint.')
+          audioManager.playPlayerCaught()
         }
 
         // Handle trigger activation - check if player is near trigger areas

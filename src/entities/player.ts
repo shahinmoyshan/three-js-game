@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { InputManager } from '../core/input'
+import type { AudioManager } from '../core/audio'
 import { moveBody, type PhysicsWorld, type StaticCollider } from '../systems/physics'
 import { ToonMaterial } from '../shaders/shader-material'
 import { DEPTH_LAYERS } from '../levels/depth-layers'
@@ -73,6 +74,8 @@ export interface PlayerOptions {
   /** Falling below this Y respawns the player (grey-box pits). */
   deathY: number
   tuning?: Partial<PlayerTuning>
+  /** Step 8.2 — Audio manager used for jump / land / footstep / interact SFX. */
+  audio?: AudioManager
 }
 
 /**
@@ -149,6 +152,13 @@ export class Player {
   private readonly spawn: THREE.Vector2
   private readonly deathY: number
   private readonly visor: THREE.Mesh
+  private readonly audio: AudioManager | null
+
+  /** Surface the player is currently standing on (from the last ground hit). */
+  private currentSurfaceId: string | null = null
+
+  /** Simple footstep throttle (seconds of movement required between steps). */
+  private footstepTimer = 0.35
 
   /** Current logical state for the animation state machine. */
   private animationState: PlayerAnimationState = PlayerAnimationState.Idle
@@ -176,10 +186,11 @@ export class Player {
 
   private respawns = 0
 
-  constructor({ spawn, deathY, tuning }: PlayerOptions) {
+  constructor({ spawn, deathY, tuning, audio }: PlayerOptions) {
     this.tuning = { ...DEFAULT_PLAYER_TUNING, ...tuning }
     this.spawn = new THREE.Vector2(spawn.x, spawn.y + this.tuning.halfHeight)
     this.deathY = deathY
+    this.audio = audio ?? null
 
     const visual = this.buildMesh()
     this.mesh = visual.group
@@ -349,6 +360,7 @@ export class Player {
         this.coyoteTimer = 0
         this.jumpBufferTimer = 0
         this.setAnimationState(PlayerAnimationState.Jump)
+        this.audio?.playJump()
       } else if (jumpReleased && this.velocity.y > 0) {
         this.velocity.y *= tuning.jumpCutMultiplier
       }
@@ -380,12 +392,25 @@ export class Player {
       this.grounded = true
       this.ledgeGrabTimer = 0
       this.setAnimationState(PlayerAnimationState.Idle)
+      this.audio?.playLand()
+      this.currentSurfaceId = yResult.hitCollider?.name ?? null
     } else {
       this.grounded = false
       // If we were ledge-grabbing and lost the ledge, fall
       if (this.ledgeGrabTimer > 0 && !this.isClimbing) {
         // Continue in grab state or transition to fall
       }
+    }
+
+    // Step 8.2 — Footstep SFX, throttled while grounded and moving.
+    if (this.grounded && Math.abs(this.velocity.x) > 0.5) {
+      this.footstepTimer -= delta
+      if (this.footstepTimer <= 0) {
+        this.footstepTimer = 0.35
+        this.audio?.playFootstep(this.currentSurfaceId ?? 'ground')
+      }
+    } else {
+      this.footstepTimer = 0.35
     }
 
     // ---- Push/pull handling ---------------------------------------
@@ -581,6 +606,7 @@ export class Player {
     // Step 7.10 — Simple interactable: press E near a platform to trigger
     // In a full implementation, this would check for levers, doors, pressure plates, etc.
     console.info('[player] Interactable used')
+    this.audio?.playInteract()
   }
 
   // ---- animation state machine -----------------------------------

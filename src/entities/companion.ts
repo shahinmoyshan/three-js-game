@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { InputManager } from '../core/input'
+import type { AudioManager } from '../core/audio'
 import { DEPTH_LAYERS } from '../levels/depth-layers'
 import { ToonMaterial } from '../shaders/shader-material'
 
@@ -42,6 +43,7 @@ export class Companion {
   readonly velocity = new THREE.Vector2()
   readonly tuning: CompanionTuning
   private readonly spawn: THREE.Vector2
+  private readonly audio: AudioManager | null
   private _halfWidth = 0.2
   private _halfHeight = 0.5
   private animationState: CompanionAnimationState = CompanionAnimationState.Idle
@@ -70,9 +72,10 @@ export class Companion {
     this._halfHeight = value
   }
 
-  constructor({ spawn, tuning }: { spawn: { x: number; y: number }; tuning?: Partial<CompanionTuning> }) {
+  constructor({ spawn, tuning, audio }: { spawn: { x: number; y: number }; tuning?: Partial<CompanionTuning>; audio?: AudioManager }) {
     this.tuning = { ...DEFAULT_COMPANION_TUNING, ...tuning }
     this.spawn = new THREE.Vector2(spawn.x, spawn.y)
+    this.audio = audio ?? null
 
     const visual = this.buildMesh()
     this.mesh = visual.group
@@ -108,6 +111,7 @@ export class Companion {
   private handleInput(input: InputManager, delta: number, playerPos: THREE.Vector2): void {
     if (input.wasPressed('callCompanion')) {
       this.callRequested = true
+      this.audio?.playCompanionCall()
       this.setAnimationState(CompanionAnimationState.Run)
     }
 

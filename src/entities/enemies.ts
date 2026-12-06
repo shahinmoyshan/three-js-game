@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import type { AudioManager } from '../core/audio'
 import { moveBody, type PhysicsWorld } from '../systems/physics'
 import { DEPTH_LAYERS } from '../levels/depth-layers'
 import { ToonMaterial } from '../shaders/shader-material'
@@ -98,6 +99,7 @@ export class Enemy {
   readonly velocity = new THREE.Vector2()
   readonly tuning: EnemyTuning
   private readonly spawn: THREE.Vector2
+  private readonly audio: AudioManager | null
   private _halfWidth = 0.4
   private _halfHeight = 1.0
   private animationState: EnemyAnimationState = EnemyAnimationState.Idle
@@ -140,10 +142,11 @@ export class Enemy {
     this._halfHeight = value
   }
 
-  constructor({ spawn, tuning, waypoints }: { spawn: { x: number; y: number }; tuning?: Partial<EnemyTuning>; waypoints?: EnemyWaypoint[] }) {
+  constructor({ spawn, tuning, waypoints, audio }: { spawn: { x: number; y: number }; tuning?: Partial<EnemyTuning>; waypoints?: EnemyWaypoint[]; audio?: AudioManager }) {
     this.tuning = { ...DEFAULT_ENEMY_TUNING, ...tuning }
     this.spawn = new THREE.Vector2(spawn.x, spawn.y)
     this.position.copy(this.spawn)
+    this.audio = audio ?? null
 
     // Store waypoints; if none provided, create a simple back-and-forth pair
     this.waypoints = waypoints || [
@@ -203,6 +206,7 @@ export class Enemy {
       if (this.detectionMeter >= this.tuning.detectionThreshold) {
         this.state = { type: 'suspicious' }
         this.detectionMeter = 0
+        this.audio?.playEnemyAlert()
         this.setAnimationState(EnemyAnimationState.Investigate)
       }
     } else {
@@ -249,6 +253,7 @@ export class Enemy {
       this.detectionMeter = Math.min(this.tuning.detectionThreshold, this.detectionMeter + vision.detectionMeter * delta * this.tuning.detectionRate)
       if (this.detectionMeter >= this.tuning.detectionThreshold) {
         this.state = { type: 'chase' }
+        this.audio?.playEnemyChase()
         this.setAnimationState(EnemyAnimationState.Chase)
       }
     } else {

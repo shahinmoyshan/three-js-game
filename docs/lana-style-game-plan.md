@@ -191,7 +191,7 @@ A small, cinematic side-scrolling puzzle-platformer built with three.js. The pla
 
 ---
 
-## Step 8: Audio and Story
+## Step 8: Audio and Story ✅
 
 **Goal:** make the world feel alive and give it emotional weight.
 

@@ -26,7 +26,7 @@ A small, cinematic side-scrolling puzzle-platformer built with three.js. The pla
 
 ---
 
-## 2. Tech Stack
+## 2. Tech Stack ✅
 
 | Area | Tool |
 | --- | --- |

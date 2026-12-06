@@ -217,6 +217,8 @@ export class SettingsMenu {
   /** Shows the overlay using the current persisted settings. */
   show(settings: GameSettings): void {
     this.settings = { ...settings }
+    this.capturingAction = null
+    this.controlsStatus.textContent = ''
     this.applySettingsToControls()
     this.renderControls()
     this.root.hidden = false
@@ -239,7 +241,7 @@ export class SettingsMenu {
     event.stopImmediatePropagation()
 
     if (event.code === 'Escape') {
-      this.cancelCapture()
+      this.cancelCapture('Rebind cancelled.')
       return
     }
 
@@ -260,12 +262,12 @@ export class SettingsMenu {
   }
 
   private findBindingConflict(code: string, exceptAction: string): string | null {
-    for (const action of this.input.actions) {
+    for (const { action, label } of REMAPPABLE_ACTIONS) {
       if (action === exceptAction) continue
       const bound = this.input
         .getBindings(action)
         .some((binding) => binding.type === 'key' && binding.code === code)
-      if (bound) return this.actionLabel(action)
+      if (bound) return label
     }
     return null
   }
@@ -274,9 +276,12 @@ export class SettingsMenu {
     return REMAPPABLE_ACTIONS.find((entry) => entry.action === action)?.label ?? action
   }
 
-  private cancelCapture(): void {
+  private cancelCapture(statusMessage?: string): void {
     if (!this.capturingAction) return
     this.capturingAction = null
+    if (statusMessage !== undefined) {
+      this.controlsStatus.textContent = statusMessage
+    }
     this.renderControls()
   }
 
@@ -334,9 +339,13 @@ export class SettingsMenu {
 
     for (const button of this.controlsList.querySelectorAll<HTMLButtonElement>('[data-rebind]')) {
       button.addEventListener('click', () => {
-        this.capturingAction = button.dataset.rebind ?? null
+        const action = button.dataset.rebind ?? null
+        this.capturingAction = action
         this.controlsStatus.textContent = 'Press a key to bind, Escape to cancel.'
         this.renderControls()
+        if (action) {
+          this.controlsList.querySelector<HTMLButtonElement>(`[data-rebind="${action}"]`)?.focus()
+        }
       })
     }
   }

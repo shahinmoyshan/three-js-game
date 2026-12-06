@@ -175,7 +175,12 @@ export function createLevelDataFromJSON(
   }
 
   // Validate spawn
-  const spawnRaw = obj.spawn as Record<string, unknown>
+  const spawnRaw = typeof obj.spawn === 'object' && obj.spawn !== null
+    ? (obj.spawn as Record<string, unknown>)
+    : null
+  if (!spawnRaw) {
+    return { error: 'Invalid field: spawn must be an object' }
+  }
   const spawn: { x: number; y: number } = {
     x: typeof spawnRaw.x === 'number' ? spawnRaw.x : 0,
     y: typeof spawnRaw.y === 'number' ? spawnRaw.y : 0,
@@ -185,7 +190,12 @@ export function createLevelDataFromJSON(
   const deathY: number = typeof obj.deathY === 'number' ? obj.deathY : -3
 
   // Validate cameraBounds
-  const cbRaw = obj.cameraBounds as Record<string, unknown>
+  const cbRaw = typeof obj.cameraBounds === 'object' && obj.cameraBounds !== null
+    ? (obj.cameraBounds as Record<string, unknown>)
+    : null
+  if (!cbRaw) {
+    return { error: 'Invalid field: cameraBounds must be an object' }
+  }
   const cameraBounds: {
     minX: number
     maxX: number
@@ -200,10 +210,10 @@ export function createLevelDataFromJSON(
 
   // Validate enemies
   const rawEnemies = obj.enemies as EnemyLevelData[] | undefined
-  let enemies: EnemyLevelData[] = []
+  const enemies: EnemyLevelData[] = []
   if (Array.isArray(rawEnemies)) {
     for (const e of rawEnemies) {
-      if (e.id && typeof e.spawn === 'object') {
+      if (e && typeof e === 'object' && e.id && typeof e.spawn === 'object' && e.spawn !== null) {
         enemies.push({
           id: e.id,
           spawn: { x: e.spawn.x, y: e.spawn.y },

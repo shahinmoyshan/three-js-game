@@ -142,9 +142,12 @@ export class InputManager {
   /** Call once per rendered frame, before fixed updates. */
   update(): void {
     if (!this.gameplayActive) {
-      // Menus are up: drop any stuck edges without polling gameplay input.
-      this.pressed = new Set<string>()
-      this.released = new Set<string>()
+      // Menus are up: drop any stuck state without polling gameplay input.
+      this.values.clear()
+      this.previousValues.clear()
+      this.sources.clear()
+      this.pressed.clear()
+      this.released.clear()
       return
     }
 
@@ -260,7 +263,14 @@ export class InputManager {
   /** Toggles gameplay input; menus (and the pause/settings state) own the keyboard. */
   setGameplayActive(active: boolean): void {
     this.gameplayActive = active
-    if (!active) this.heldKeys.clear()
+    if (!active) {
+      this.heldKeys.clear()
+      this.values.clear()
+      this.previousValues.clear()
+      this.sources.clear()
+      this.pressed.clear()
+      this.released.clear()
+    }
   }
 
   /**
@@ -362,10 +372,10 @@ export class InputManager {
   }
 
   private readonly handleKeyUp = (event: KeyboardEvent): void => {
+    this.heldKeys.delete(event.code)
     if (!this.gameplayActive) return
     if (!this.isBoundKey(event.code)) return
     event.preventDefault()
-    this.heldKeys.delete(event.code)
   }
 
   private readonly handleBlur = (): void => {

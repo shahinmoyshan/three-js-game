@@ -43,6 +43,7 @@ export class DebugPanel {
   private lastStatsRefresh = 0
   private visible = true
   private readonly crouchElement: HTMLElement
+  private readonly enemiesElement: HTMLElement
 
   constructor(options: DebugPanelOptions) {
     this.onToggleColliders = options.onToggleColliders
@@ -90,6 +91,7 @@ export class DebugPanel {
     this.trianglesElement = this.query('[data-stat="triangles"]')
     this.playerElement = this.query('[data-stat="player"]')
     this.crouchElement = this.query('[data-stat="crouch"]')
+    this.enemiesElement = this.query('[data-stat="enemies"]')
     this.inputElement = this.query('[data-stat="input"]')
     this.colliderToggle = this.query<HTMLInputElement>('[data-toggle="colliders"]')
     this.freeFlyToggle = this.query<HTMLInputElement>('[data-toggle="freefly"]')
@@ -136,6 +138,10 @@ export class DebugPanel {
     this.freeFlyToggle.checked = enabled
   }
 
+  isCollidersChecked(): boolean {
+    return this.colliderToggle.checked
+  }
+
   /** Call every frame; DOM writes are throttled to a few updates per second. */
   setStats(stats: DebugStats): void {
     if (!this.visible) return
@@ -151,8 +157,7 @@ export class DebugPanel {
     this.trianglesElement.textContent = stats.triangles.toLocaleString()
     this.playerElement.textContent = stats.playerState
     this.crouchElement.textContent = stats.crouchState
-    this.query('[data-stat="enemies"]').textContent = stats.enemyStates
-    this.crouchElement.textContent = stats.crouchState
+    this.enemiesElement.textContent = stats.enemyStates
   }
 
   dispose(): void {

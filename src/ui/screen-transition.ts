@@ -76,4 +76,10 @@ export class ScreenTransition {
     this.chapterElement.classList.remove('is-visible')
     this.chapterElement.hidden = true
   }
+
+  dispose(): void {
+    this.hideChapter()
+    this.fadeElement.remove()
+    this.chapterElement.remove()
+  }
 }

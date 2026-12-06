@@ -52,7 +52,10 @@ export class TriggerEventSystem {
   off(event: TriggerEvent, listener: (event: TriggerEvent) => void): void {
     const listeners = this.listeners.get(event)
     if (listeners) {
-      listeners.splice(listeners.indexOf(listener), 1)
+      const index = listeners.indexOf(listener)
+      if (index !== -1) {
+        listeners.splice(index, 1)
+      }
     }
   }
 }

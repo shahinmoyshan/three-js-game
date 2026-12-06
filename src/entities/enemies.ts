@@ -100,6 +100,7 @@ export class Enemy {
   readonly tuning: EnemyTuning
   private readonly spawn: THREE.Vector2
   private readonly audio: AudioManager | null
+  private readonly eye: THREE.Mesh
   private _halfWidth = 0.4
   private _halfHeight = 1.0
   private animationState: EnemyAnimationState = EnemyAnimationState.Idle
@@ -111,6 +112,7 @@ export class Enemy {
   private lastSeenPlayerPos: THREE.Vector2 | null = null
   private distracted = false
   private distractionTimer = 0
+  private facing: 1 | -1 = 1
 
   get animationStateValue(): EnemyAnimationState {
     return this.animationState
@@ -149,14 +151,17 @@ export class Enemy {
     this.audio = audio ?? null
 
     // Store waypoints; if none provided, create a simple back-and-forth pair
-    this.waypoints = waypoints || [
-      { x: spawn.x - 3, y: spawn.y },
-      { x: spawn.x + 3, y: spawn.y },
-    ]
+    this.waypoints = waypoints && waypoints.length > 0
+      ? waypoints
+      : [
+          { x: spawn.x - 3, y: spawn.y },
+          { x: spawn.x + 3, y: spawn.y },
+        ]
     this.waitTimer = this.tuning.patrolWaitTime
 
     const visual = this.buildMesh()
     this.mesh = visual.group
+    this.eye = visual.eye
     this.position.copy(this.spawn)
     this.syncMesh()
   }
@@ -196,11 +201,12 @@ export class Enemy {
   }
 
   /** Patrol: move between waypoints with wait times. */
-  private updatePatrol(delta: number, _world: PhysicsWorld, playerPosition: THREE.Vector2, hidingSpots: HidingSpot[]): void {
+  private updatePatrol(delta: number, world: PhysicsWorld, playerPosition: THREE.Vector2, hidingSpots: HidingSpot[]): void {
     // Check vision on each frame
     const vision = this.checkVision(playerPosition, hidingSpots)
 
     if (vision.visible) {
+      this.lastSeenPlayerPos = playerPosition.clone()
       // Player spotted! Transition to suspicious, then chase
       this.detectionMeter = Math.min(this.tuning.detectionThreshold, this.detectionMeter + vision.detectionMeter * delta * this.tuning.detectionRate)
       if (this.detectionMeter >= this.tuning.detectionThreshold) {
@@ -220,7 +226,6 @@ export class Enemy {
       if (this.waitTimer <= 0) {
         // Move to next waypoint
         this.waypointIndex = (this.waypointIndex + 1) % this.waypoints.length
-        this.waitTimer = this.tuning.patrolWaitTime
       }
       // While waiting, don't move horizontally
       this.velocity.x = 0
@@ -230,11 +235,36 @@ export class Enemy {
 
     // Move toward the next waypoint
     const target = this.waypoints[this.waypointIndex]
-    const direction = target.x > this.position.x ? 1 : -1
+    const dx = target.x - this.position.x
+    if (Math.abs(dx) < 0.1) {
+      this.position.x = target.x
+      this.velocity.x = 0
+      this.waitTimer = this.tuning.patrolWaitTime
+      this.setAnimationState(EnemyAnimationState.Idle)
+      return
+    }
+
+    const direction = dx > 0 ? 1 : -1
     this.velocity.x = direction * this.tuning.moveSpeed
 
-    // Check if we've reached the waypoint
-    if (Math.abs(this.position.x - target.x) < 0.1) {
+    const stepX = this.velocity.x * delta
+    const xResult = moveBody(
+      world,
+      this.position,
+      { halfWidth: this.halfWidth, halfHeight: this.halfHeight },
+      stepX,
+      0,
+    )
+
+    if (xResult.hitWall) {
+      this.velocity.x = 0
+      this.waitTimer = this.tuning.patrolWaitTime
+      this.setAnimationState(EnemyAnimationState.Idle)
+      return
+    }
+
+    // Check if we've reached or passed the waypoint
+    if (Math.abs(this.position.x - target.x) < 0.1 || Math.sign(target.x - this.position.x) !== direction) {
       this.position.x = target.x
       this.velocity.x = 0
       this.waitTimer = this.tuning.patrolWaitTime
@@ -245,10 +275,11 @@ export class Enemy {
   }
 
   /** Suspicious: player was seen but not enough for full chase yet. */
-  private updateSuspicious(delta: number, _world: PhysicsWorld, playerPosition: THREE.Vector2, hidingSpots: HidingSpot[]): void {
+  private updateSuspicious(delta: number, world: PhysicsWorld, playerPosition: THREE.Vector2, hidingSpots: HidingSpot[]): void {
     const vision = this.checkVision(playerPosition, hidingSpots)
 
     if (vision.visible) {
+      this.lastSeenPlayerPos = playerPosition.clone()
       // Player still visible – increase detection
       this.detectionMeter = Math.min(this.tuning.detectionThreshold, this.detectionMeter + vision.detectionMeter * delta * this.tuning.detectionRate)
       if (this.detectionMeter >= this.tuning.detectionThreshold) {
@@ -266,9 +297,19 @@ export class Enemy {
     }
 
     // Move slowly toward last known position
-    if (this.lastSeenPlayerPos) {
+    if (this.lastSeenPlayerPos && Math.abs(this.lastSeenPlayerPos.x - this.position.x) > 0.1) {
       const dir = this.lastSeenPlayerPos.x > this.position.x ? 1 : -1
       this.velocity.x = dir * this.tuning.moveSpeed * 0.5
+      const xResult = moveBody(
+        world,
+        this.position,
+        { halfWidth: this.halfWidth, halfHeight: this.halfHeight },
+        this.velocity.x * delta,
+        0,
+      )
+      if (xResult.hitWall) this.velocity.x = 0
+    } else {
+      this.velocity.x = 0
     }
   }
 
@@ -278,12 +319,13 @@ export class Enemy {
 
     if (vision.visible) {
       // Player still visible – reset return timer, keep chasing
-      this.lastSeenPlayerPos = playerPosition
+      this.lastSeenPlayerPos = playerPosition.clone()
       this.detectionMeter = Math.min(this.tuning.detectionThreshold, this.detectionMeter + vision.detectionMeter * delta * this.tuning.detectionRate)
     } else {
       // Player lost – remember last seen position, start return
-      this.lastSeenPlayerPos = playerPosition
+      this.lastSeenPlayerPos = playerPosition.clone()
       this.state = { type: 'return' }
+      this.waitTimer = this.tuning.patrolWaitTime
       this.setAnimationState(EnemyAnimationState.Idle)
       this.detectionMeter = 0
     }
@@ -303,6 +345,7 @@ export class Enemy {
     if (xResult.hitWall) this.velocity.x = 0
 
     // Also move Y with gravity
+    this.velocity.y = Math.max(this.velocity.y - 20 * delta, -this.tuning.maxFallSpeed)
     const yResult = moveBody(
       world,
       this.position,
@@ -311,7 +354,6 @@ export class Enemy {
       this.velocity.y * delta,
     )
     if (yResult.hitGround) this.velocity.y = Math.min(this.velocity.y, 0)
-    else this.velocity.y = Math.max(this.velocity.y, -this.tuning.maxFallSpeed || 20)
   }
 
   /** Return: go back to patrol pattern. */
@@ -341,27 +383,32 @@ export class Enemy {
 
   /** Check vision cone against the player, accounting for hiding spots. */
   private checkVision(playerPosition: THREE.Vector2, hidingSpots: HidingSpot[]): { visible: boolean; detectionMeter: number } {
+    if (this.distracted) {
+      return { visible: false, detectionMeter: 0 }
+    }
+
     const dx = playerPosition.x - this.position.x
-    const dist = Math.abs(dx)
+    const dy = playerPosition.y - this.position.y
+    const dist = Math.hypot(dx, dy)
 
     // Check range first
     if (dist > this.tuning.visionRange) {
       return { visible: false, detectionMeter: 0 }
     }
 
-    // Check angle: vision cone is visionAngle total
+    // Check angle: vision cone is visionAngle total in the direction the enemy is facing.
     const halfAngle = (this.tuning.visionAngle / 2) * (Math.PI / 180) // radians
-
-    // Simplified: if player is within range and within the frontal cone
-    const withinAngle = dist <= this.tuning.visionRange && Math.abs(dx) / Math.max(dist, 0.001) >= Math.cos(halfAngle - 0.1)
+    const forwardDot = dist > 0.001 ? (dx * this.facing) / dist : 1
+    const withinAngle = forwardDot >= Math.cos(halfAngle)
 
     // Check line-of-sight against hiding spots
     const lineOfSightClear = this.checkLineOfSight(playerPosition, hidingSpots)
 
     const visible = withinAngle && lineOfSightClear
 
-    // Return detection meter value (0 or scaled)
-    const meter = visible ? (dist / this.tuning.visionRange) * this.tuning.detectionThreshold : 0
+    // Return detection meter value (0 or scaled by proximity, stronger when closer)
+    const closeness = 1 - Math.min(1, dist / Math.max(this.tuning.visionRange, 0.001))
+    const meter = visible ? Math.max(0.25, closeness) * this.tuning.detectionThreshold : 0
 
     return { visible, detectionMeter: meter }
   }
@@ -463,7 +510,7 @@ export class Enemy {
   }
 
   /** Build the enemy visual mesh. */
-  private buildMesh(): { group: THREE.Group } {
+  private buildMesh(): { group: THREE.Group; eye: THREE.Mesh } {
     const { halfWidth, halfHeight } = this
     const group = new THREE.Group()
     group.name = 'enemy'
@@ -484,53 +531,54 @@ export class Enemy {
       new THREE.SphereGeometry(0.15, 8, 8),
       new THREE.MeshStandardMaterial({ color: 0xffcc00, roughness: 0.3, metalness: 0.2 }),
     )
-    eye.position.set(0, 0.6, 0.2)
+    eye.position.set(0.2, 0.6, 0.25)
     group.add(eye)
 
     // Place enemies on the midground layer (Z=-5) so they appear behind the player
     group.position.z = DEPTH_LAYERS.MIDGROUND
 
-    return { group }
+    return { group, eye }
   }
 
-  /** Sync mesh position and rotation. */
+  /** Sync mesh position and facing. */
   private syncMesh(_delta: number = 0): void {
     // Enemies render on the midground layer (behind the player)
     this.mesh.position.set(this.position.x, this.position.y, DEPTH_LAYERS.MIDGROUND)
 
-    // Rotate enemy to face movement direction
     if (this.velocity.x !== 0) {
-      this.mesh.rotation.z = this.velocity.x > 0 ? 0 : Math.PI
+      this.facing = this.velocity.x > 0 ? 1 : -1
     }
-
-    // Detection meter visual would go here (e.g., a progress bar above the enemy)
+    this.eye.position.x = this.facing * 0.2
   }
 
   /** Distract the enemy with a noise source. */
   distract(): void {
     this.distracted = true
     this.distractionTimer = 3.0 // seconds
+    this.detectionMeter = 0
     this.lastSeenPlayerPos = null
+    this.state = { type: 'patrol' }
+    this.velocity.x = 0
     this.setAnimationState(EnemyAnimationState.Idle)
     console.info('[enemy] Distracted by noise')
   }
 
   respawn(): void {
     this.position.copy(this.spawn)
-    this.velocity.set(0, 0)
-    this.state = { type: 'patrol' }
-    this.detectionMeter = 0
-    this.distracted = false
-    this.distractionTimer = 0
     this.waypointIndex = 0
-    this.waitTimer = this.tuning.patrolWaitTime
-    this.setAnimationState(EnemyAnimationState.Idle)
+    this.resetState()
     this.syncMesh(0)
   }
 
-  /** Reset the enemy's detection meter and state to patrol. */
+  /** Reset the enemy's detection meter, distraction, and state to patrol. */
   resetState(): void {
+    this.velocity.set(0, 0)
     this.detectionMeter = 0
+    this.distracted = false
+    this.distractionTimer = 0
+    this.lastSeenPlayerPos = null
+    this.waitTimer = this.tuning.patrolWaitTime
+    this.facing = 1
     this.state = { type: 'patrol' }
     this.setAnimationState(EnemyAnimationState.Idle)
   }

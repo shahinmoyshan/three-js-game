@@ -30,6 +30,7 @@ export class Renderer {
   private readonly size: ViewportSize = { width: 1, height: 1 }
   private readonly resizeObserver: ResizeObserver
   private dprQuery: MediaQueryList | null = null
+  private disposed = false
 
   constructor({ container, maxPixelRatio = DEFAULT_MAX_PIXEL_RATIO }: RendererOptions) {
     this.container = container
@@ -84,12 +85,17 @@ export class Renderer {
   }
 
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+
     this.resizeObserver.disconnect()
     this.dprQuery?.removeEventListener('change', this.handleDevicePixelRatioChange)
     this.dprQuery = null
     this.resizeListeners.clear()
     this.webgl.dispose()
-    this.webgl.forceContextLoss()
+    if (!this.webgl.getContext().isContextLost()) {
+      this.webgl.forceContextLoss()
+    }
     this.webgl.domElement.remove()
   }
 

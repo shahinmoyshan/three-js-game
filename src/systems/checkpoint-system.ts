@@ -41,7 +41,7 @@ export class CheckpointSystem {
     this.deathY = options.deathY
     this.fadeDuration = options.fadeDuration ?? 0.5
     this.fadeColor = options.fadeColor ?? 0x000000
-    this.lastSpawn = initialSpawn
+    this.lastSpawn = initialSpawn.clone()
 
     this.initFadeOverlay()
   }
@@ -58,6 +58,7 @@ export class CheckpointSystem {
     this.fadeOverlay = new THREE.Mesh(geometry, material)
     this.fadeOverlay.position.z = 5
     this.fadeOverlay.renderOrder = 9999
+    this.fadeOverlay.frustumCulled = false
   }
 
   /** Get the fade overlay mesh (add to scene). */
@@ -65,18 +66,27 @@ export class CheckpointSystem {
     return this.fadeOverlay
   }
 
+  /** Keep the fade overlay centered on the active camera/view across wide levels. */
+  setOverlayPosition(x: number, y: number): void {
+    if (!this.fadeOverlay) return
+    this.fadeOverlay.position.x = x
+    this.fadeOverlay.position.y = y
+  }
+
   /** Set the last checkpoint spawn position. */
   setCheckpoint(position: THREE.Vector2): void {
-    this.lastSpawn = position
+    this.lastSpawn = position.clone()
   }
 
   /** Get the last checkpoint position. */
   getCheckpoint(): THREE.Vector2 {
-    return this.lastSpawn
+    return this.lastSpawn.clone()
   }
 
   /** Called each frame. Check death condition and handle fade. */
   update(delta: number, playerPosition: THREE.Vector2): { respawn: boolean; checkpointReached: boolean } {
+    this.setOverlayPosition(playerPosition.x, playerPosition.y)
+
     // Check if player fell below deathY
     if (playerPosition.y < this.deathY && !this.isFadingOut) {
       this.startFadeOut()
@@ -128,9 +138,12 @@ export class CheckpointSystem {
   }
 
   private startFadeIn(): void {
+    if (this.fadeOverlay) {
+      const material = this.getMaterial() as THREE.MeshBasicMaterial
+      material.opacity = 1
+    }
     this.isFadingOut = false
     this.isFadingIn = true
-    // Note: overlay opacity is already at 1 from fade-out
   }
 
   private updateFadeIn(delta: number): void {
@@ -172,7 +185,17 @@ export class CheckpointSystem {
   /** Dispose of resources. */
   dispose(): void {
     if (this.fadeOverlay) {
-      // Remove from scene graph if needed
+      this.fadeOverlay.removeFromParent()
+      this.fadeOverlay.geometry.dispose()
+      if (Array.isArray(this.fadeOverlay.material)) {
+        for (const material of this.fadeOverlay.material) material.dispose()
+      } else {
+        this.fadeOverlay.material.dispose()
+      }
+      this.fadeOverlay = null
     }
+    this.onRespawnCallbacks.length = 0
+    this.isFadingOut = false
+    this.isFadingIn = false
   }
 }

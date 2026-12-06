@@ -41,6 +41,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { FilmPass } from 'three/examples/jsm/postprocessing/FilmPass.js'
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 
 // --- Shared helpers -------------------------------------------------------
 
@@ -215,15 +216,40 @@ function disposeMaterial(material: THREE.Material | THREE.Material[]): void {
   for (const value of Object.values(material)) {
     if (value instanceof THREE.Texture) value.dispose()
   }
+  if (material instanceof THREE.ShaderMaterial) {
+    for (const uniform of Object.values(material.uniforms)) {
+      const value = uniform?.value
+      if (value instanceof THREE.Texture) {
+        value.dispose()
+      } else if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item instanceof THREE.Texture) item.dispose()
+        }
+      }
+    }
+  }
   material.dispose()
 }
 
-function disposeScene(scene: THREE.Scene): void {
-  scene.traverse((object) => {
+function disposeObjectResources(root: THREE.Object3D): void {
+  root.traverse((object) => {
     const mesh = object as THREE.Mesh
     if (mesh.geometry) mesh.geometry.dispose()
     if (mesh.material) disposeMaterial(mesh.material)
+    if (
+      (object instanceof THREE.DirectionalLight ||
+        object instanceof THREE.SpotLight ||
+        object instanceof THREE.PointLight) &&
+      object.shadow.map
+    ) {
+      object.shadow.map.dispose()
+      object.shadow.map = null
+    }
   })
+}
+
+function disposeScene(scene: THREE.Scene): void {
+  disposeObjectResources(scene)
   scene.clear()
 }
 
@@ -240,6 +266,7 @@ interface LevelSession {
   composer: EffectComposer
   bloomPass: UnrealBloomPass
   smaaPass: SMAAPass
+  pixelRatio: number
   freeFly: FreeFlyCamera
   checkpointSystem: CheckpointSystem
   colliders: ColliderDebugView
@@ -257,6 +284,11 @@ interface SessionOptions {
 // --- Game ----------------------------------------------------------------
 
 ;(async () => {
+  const loadingOverlay = document.getElementById('loading')
+  const loadingStatus = document.getElementById('loading-status')
+  const loadingFill = document.getElementById('loading-fill')
+
+  try {
   const container = document.getElementById('app')
   if (!container) throw new Error('Missing #app element in index.html')
 
@@ -298,12 +330,14 @@ interface SessionOptions {
   /** Step 9.3 — Quality controls pixel ratio, shadows and the expensive passes. */
   function applyQuality(quality: QualityLevel): void {
     renderer.setMaxPixelRatio(QUALITY_PIXEL_RATIO[quality])
-    renderer.webgl.shadowMap.enabled = quality !== 'low'
+    const shadowsEnabled = quality !== 'low'
+    renderer.webgl.shadowMap.enabled = shadowsEnabled
+    if (shadowsEnabled) renderer.webgl.shadowMap.needsUpdate = true
     if (!session) return
-    session.bloomPass.enabled = quality !== 'low'
-    session.smaaPass.enabled = quality !== 'low'
+    session.bloomPass.enabled = shadowsEnabled
+    session.smaaPass.enabled = shadowsEnabled
     session.scene.traverse((object) => {
-      if (object instanceof THREE.DirectionalLight) object.castShadow = quality !== 'low'
+      if (object instanceof THREE.DirectionalLight) object.castShadow = shadowsEnabled
     })
   }
 
@@ -338,9 +372,7 @@ interface SessionOptions {
 
   // --- Loading overlay ----------------------------------------------------
 
-  const loadingOverlay = document.getElementById('loading')
-  const loadingStatus = document.getElementById('loading-status')
-  const loadingFill = document.getElementById('loading-fill')
+  let loadingHideTimer: number | null = null
 
   function setLoadingProgress(value: number, status?: string): void {
     if (status && loadingStatus) loadingStatus.textContent = status
@@ -349,6 +381,10 @@ interface SessionOptions {
 
   function showLoading(status: string, value = 0): void {
     if (!loadingOverlay) return
+    if (loadingHideTimer !== null) {
+      window.clearTimeout(loadingHideTimer)
+      loadingHideTimer = null
+    }
     loadingOverlay.classList.remove('is-done')
     loadingOverlay.style.display = 'grid'
     setLoadingProgress(value, status)
@@ -357,8 +393,10 @@ interface SessionOptions {
   function hideLoading(): void {
     if (!loadingOverlay) return
     loadingOverlay.classList.add('is-done')
-    window.setTimeout(() => {
+    if (loadingHideTimer !== null) window.clearTimeout(loadingHideTimer)
+    loadingHideTimer = window.setTimeout(() => {
       loadingOverlay.style.display = 'none'
+      loadingHideTimer = null
     }, 400)
   }
 
@@ -369,21 +407,32 @@ interface SessionOptions {
     options: SessionOptions & { onProgress?: (value: number, status?: string) => void } = {},
   ): Promise<boolean> {
     const capped = Math.max(0, Math.min(index, STORY_LEVELS.length - 1))
-    options.onProgress?.(0.08, `Loading ${STORY_LEVELS[capped].label}…`)
-    const loadResult = await selectLevel(STORY_LEVELS[capped].value)
-    options.onProgress?.(0.62, 'Building world…')
+    let loadResult: LevelLoadResult | null = null
+    try {
+      options.onProgress?.(0.08, `Loading ${STORY_LEVELS[capped].label}…`)
+      loadResult = await selectLevel(STORY_LEVELS[capped].value)
+      options.onProgress?.(0.62, 'Building world…')
 
-    if (!loadResult.success) {
-      console.error('[game] Failed to load level:', loadResult.error)
+      if (!loadResult.success) {
+        console.error('[game] Failed to load level:', loadResult.error)
+        return false
+      }
+
+      session?.dispose()
+      session = null
+      session = createSession(capped, loadResult, options)
+      currentLevelIndex = capped
+      applyQuality(settings.quality)
+      options.onProgress?.(1, 'Ready')
+      return true
+    } catch (error) {
+      if (loadResult && !session) {
+        disposeObjectResources(loadResult.root)
+        loadResult.root.clear()
+      }
+      console.error('[game] Error while loading level:', error)
       return false
     }
-
-    session?.dispose()
-    session = createSession(capped, loadResult, options)
-    currentLevelIndex = capped
-    applyQuality(settings.quality)
-    options.onProgress?.(1, 'Ready')
-    return true
   }
 
   function createSession(index: number, loadResult: LevelLoadResult, options: SessionOptions): LevelSession {
@@ -403,6 +452,7 @@ interface SessionOptions {
     })
 
     const colliderView = new ColliderDebugView()
+    colliderView.setVisible(debugPanel.isCollidersChecked())
     scene.add(colliderView.root)
     loadResult.colliders.forEach((collider, i) => {
       colliderView.register('level-' + i, new THREE.Box3(
@@ -457,7 +507,10 @@ interface SessionOptions {
     triggers.get('chase-start-trigger')?.onActivate(() => console.info('[game] Chase sequence started!'))
 
     // Checkpoints / death respawn with a fade.
-    const initialCheckpoint = options.checkpoint ?? loadResult.spawn
+    const initialCheckpoint = options.checkpoint ?? {
+      x: loadResult.spawn.x,
+      y: loadResult.spawn.y + player.tuning.halfHeight,
+    }
     const checkpointSystem = new CheckpointSystem(
       { deathY: loadResult.deathY, fadeDuration: 0.5, fadeColor: 0x000000 },
       new THREE.Vector2(initialCheckpoint.x, initialCheckpoint.y),
@@ -527,7 +580,7 @@ interface SessionOptions {
           vec4 texel = texture2D(tDiffuse, vUv);
           vec3 color = texel.rgb;
           float gray = dot(color, vec3(0.299, 0.587, 0.114));
-          color = mix(gray, color, uSaturation);
+          color = mix(vec3(gray), color, uSaturation);
           color = (color - gray) * uContrast + gray;
           color = color + vec3(uBrightness, uBrightness, uBrightness);
           gl_FragColor = vec4(color, texel.a);
@@ -537,7 +590,10 @@ interface SessionOptions {
     composer.addPass(colorCorrectionPass)
 
     const vignettePass = new ShaderPass({
-      uniforms: { uOpacity: { value: 0.85 } },
+      uniforms: {
+        tDiffuse: { value: null },
+        uOpacity: { value: 0.85 },
+      },
       vertexShader: `
         varying vec2 vUv;
         void main() {
@@ -546,21 +602,24 @@ interface SessionOptions {
         }
       `,
       fragmentShader: `
+        uniform sampler2D tDiffuse;
         uniform float uOpacity;
         varying vec2 vUv;
         void main() {
-          vec2 uv = vUv;
-          float dist = length(uv - 0.5) * 2.0;
+          vec4 texel = texture2D(tDiffuse, vUv);
+          float dist = length(vUv - 0.5) * 2.0;
           float intensity = pow(max(1.0 - dist, 0.0), 2.0);
-          vec3 darken = vec3(0.0, 0.0, 0.0);
-          vec3 color = mix(vec3(1.0), darken, intensity * uOpacity);
-          gl_FragColor = vec4(1.0 - color, 1.0);
+          float vignette = mix(1.0 - uOpacity, 1.0, intensity);
+          gl_FragColor = vec4(texel.rgb * vignette, texel.a);
         }
       `,
     })
     composer.addPass(vignettePass)
 
+    composer.addPass(new OutputPass())
+
     // Size every pass (SMAA allocates its render targets in setSize).
+    const initialPixelRatio = renderer.webgl.getPixelRatio()
     composer.setSize(initialSize.width, initialSize.height)
 
     // --- Interactable cue / prompt ---
@@ -668,7 +727,8 @@ interface SessionOptions {
         if (layerObject) layerObject.position.x = camX * (1 - factor)
       }
 
-      composer.render()
+      checkpointSystem.setOverlayPosition(cameraRig.camera.position.x, cameraRig.camera.position.y)
+      composer.render(delta)
 
       const { calls, triangles } = renderer.webgl.info.render
       debugPanel.setStats({
@@ -687,10 +747,19 @@ interface SessionOptions {
     function dispose(): void {
       freeFly.setEnabled(false)
       freeFly.dispose()
+      colliderView.dispose()
+      checkpointSystem.dispose()
+      triggers.clear()
+      interactableHelper = null
+      highlightedCollider = null
+      promptedCollider = null
+      hud.setPrompt(null)
+      hud.setHint(null)
       for (const pass of composer.passes) {
         const disposable = pass as { dispose?: () => void }
         disposable.dispose?.()
       }
+      composer.passes.length = 0
       composer.dispose()
       disposeScene(scene)
     }
@@ -703,6 +772,7 @@ interface SessionOptions {
       composer,
       bloomPass,
       smaaPass,
+      pixelRatio: initialPixelRatio,
       freeFly,
       checkpointSystem,
       colliders: colliderView,
@@ -781,6 +851,7 @@ interface SessionOptions {
     } else {
       screen = 'menu'
       mainMenu.show()
+      mainMenu.setNotice(`Could not load ${STORY_LEVELS[index]?.label ?? 'chapter'}. Check console for details.`)
     }
     transitioning = false
     syncInput()
@@ -935,9 +1006,10 @@ interface SessionOptions {
     onFrame: () => {
       // Poll Start/Back before updating: the same press that pauses must not
       // immediately resume in the same frame.
+      const wasPaused = screen === 'paused'
       const pausePressed = input.pollMenuAction('pauseToggle')
       input.update()
-      if (pausePressed && !pauseHeld && !settingsOpen && screen === 'paused') togglePause()
+      if (pausePressed && !pauseHeld && !settingsOpen && wasPaused) togglePause()
       pauseHeld = pausePressed
     },
     onFixedUpdate: (delta) => {
@@ -950,12 +1022,19 @@ interface SessionOptions {
   })
 
   renderer.onResize((size) => {
-    session?.cameraRig.resize(size)
-    session?.composer.setSize(size.width, size.height)
+    if (!session) return
+    session.cameraRig.resize(size)
+    const pixelRatio = renderer.webgl.getPixelRatio()
+    if (pixelRatio !== session.pixelRatio) {
+      session.pixelRatio = pixelRatio
+      session.composer.setPixelRatio(pixelRatio)
+    }
+    session.composer.setSize(size.width, size.height)
   })
 
   input.onAction((event) => {
     debugPanel.setLastInput(event.phase + ' · ' + event.action + ' · ' + event.source)
+    if (event.phase !== 'pressed') return
     if (import.meta.env.DEV) console.info('[input] ' + event.action + ' (' + event.source + ')')
 
     if (event.action === 'toggleDebug') {
@@ -1005,12 +1084,37 @@ interface SessionOptions {
   await nextFrame()
   setLoadingProgress(0.35, 'Loading the first chapter…')
   await nextFrame()
-  await loadLevel(0)
-  setLoadingProgress(1, 'Ready')
-  await nextFrame()
+
+  let initialLoaded = false
+  try {
+    initialLoaded = await loadLevel(0)
+  } catch (error) {
+    console.error('[game] Failed to load initial chapter:', error)
+    initialLoaded = false
+  }
+
+  if (initialLoaded) {
+    setLoadingProgress(1, 'Ready')
+    await nextFrame()
+  }
+
   hideLoading()
   screen = 'menu'
   mainMenu.show()
+  if (!initialLoaded) {
+    mainMenu.setNotice('Could not load the first chapter. Check console for details.')
+  }
   syncInput()
   loop.start()
+  } catch (error) {
+    console.error('[game] Boot failed:', error)
+    if (loadingOverlay) {
+      loadingOverlay.classList.remove('is-done')
+      loadingOverlay.style.display = 'grid'
+    }
+    if (loadingStatus) {
+      const detail = error instanceof Error ? error.message : String(error)
+      loadingStatus.textContent = `Unable to start game: ${detail}`
+    }
+  }
 })()

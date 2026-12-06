@@ -84,24 +84,43 @@ export class Companion {
   }
 
   update(delta: number, input: InputManager, playerPosition: THREE.Vector2): void {
-    // Note: playerPosition is used in handleInput and updateFollowAI
+    const prevX = this.position.x
+    const prevY = this.position.y
+
     this.handleInput(input, delta, playerPosition)
 
-    if (this.stuckTimer > 0) {
-      this.stuckTimer = Math.max(0, this.stuckTimer - delta)
-      if (this.stuckTimer <= 0) {
-        this.position.copy(playerPosition)
-        this.position.x += this.tuning.followDistance
-        this.position.y += this.tuning.followHeightOffset
-        this.stuckTimer = 0
-        this.setAnimationState(CompanionAnimationState.Idle)
+    if (!this.callRequested) {
+      if (this.pendingDestination) {
+        this.navigateToDestination(delta)
+      } else {
+        this.updateFollowAI(playerPosition, delta)
       }
     }
 
-    this.updateFollowAI(playerPosition, delta)
+    if (delta > 0) {
+      this.velocity.set((this.position.x - prevX) / delta, (this.position.y - prevY) / delta)
+    } else {
+      this.velocity.set(0, 0)
+    }
 
-    if (this.pendingDestination) {
-      this.navigateToDestination(delta)
+    const moved = Math.hypot(this.position.x - prevX, this.position.y - prevY)
+    if (this.callRequested || this.pendingDestination) {
+      if (moved < 0.001) {
+        this.stuckTimer += delta
+        if (this.stuckTimer >= this.tuning.stuckTimeout) {
+          this.position.set(
+            playerPosition.x - this.tuning.followDistance,
+            playerPosition.y + this.tuning.followHeightOffset,
+          )
+          this.callRequested = false
+          this.pendingDestination = null
+          this.stuckTimer = 0
+        }
+      } else {
+        this.stuckTimer = 0
+      }
+    } else {
+      this.stuckTimer = 0
     }
 
     this.updateAnimationState()
@@ -111,6 +130,8 @@ export class Companion {
   private handleInput(input: InputManager, delta: number, playerPos: THREE.Vector2): void {
     if (input.wasPressed('callCompanion')) {
       this.callRequested = true
+      this.pendingDestination = null
+      this.stuckTimer = 0
       this.audio?.playCompanionCall()
       this.setAnimationState(CompanionAnimationState.Run)
     }
@@ -150,10 +171,6 @@ export class Companion {
       this.position.y += Math.sign(desiredY - this.position.y) * maxMoveThisFrame
     } else {
       this.position.y = desiredY
-    }
-
-    if (this.pendingDestination === null && !this.callRequested) {
-      this.stuckTimer = this.tuning.stuckTimeout
     }
   }
 
@@ -266,14 +283,21 @@ export class Companion {
     this.mesh.scale.set(1, 1, 1)
   }
 
-  respawn(): void {
-    this.position.copy(this.spawn)
+  resetState(): void {
     this.velocity.set(0, 0)
-    this.setAnimationState(CompanionAnimationState.Idle)
-    this.syncMesh()
+    this._halfWidth = 0.2
+    this._halfHeight = 0.5
+    this.state = { type: 'idle' }
     this.pendingDestination = null
     this.callRequested = false
-    this.stuckTimer = this.tuning.stuckTimeout
+    this.stuckTimer = 0
+    this.setAnimationState(CompanionAnimationState.Idle)
+  }
+
+  respawn(): void {
+    this.position.copy(this.spawn)
+    this.resetState()
+    this.syncMesh()
   }
 
   private buildMesh(): { group: THREE.Group } {

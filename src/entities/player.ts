@@ -324,18 +324,27 @@ export class Player {
 
     // ---- Crouch input handling ------------------------------------
     const crouchDown = input.isDown('crouch')
-    // Toggle crouch on press while on ground; hold has no effect in air.
     if (this.isOnGround()) {
       if (crouchDown && !this.crouching) {
+        const standingHalfHeight = this.halfHeight
         this.crouching = true
+        this.position.y -= standingHalfHeight - this.halfHeight
       } else if (!crouchDown && this.crouching) {
-        this.crouching = false
+        const crouchedHalfHeight = this.halfHeight
+        const standingHalfHeight = this.tuning.halfHeight
+        if (this.hasHeadroomToStand(world, standingHalfHeight - crouchedHalfHeight)) {
+          this.crouching = false
+          this.position.y += standingHalfHeight - crouchedHalfHeight
+        }
       }
     }
     // While in the air, crouch press is remembered but only applied on landing.
 
     // ---- Horizontal movement input --------------------------------
     const moveInput = input.getAxis('moveLeft', 'moveRight')
+    if (moveInput !== 0) {
+      this.facing = moveInput > 0 ? 1 : -1
+    }
     const targetSpeed = moveInput * (input.isDown('sprint') ? tuning.sprintSpeed : tuning.moveSpeed)
     this.applyHorizontalInput(targetSpeed, moveInput !== 0, delta)
 
@@ -354,7 +363,7 @@ export class Player {
 
     // ---- Jump execution -------------------------------------------
     if (this.canJump()) {
-      if (jumpPressed && this.coyoteTimer > 0 && this.ledgeGrabTimer <= 0) {
+      if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0 && this.ledgeGrabTimer <= 0) {
         this.velocity.y = tuning.jumpVelocity
         this.grounded = false
         this.coyoteTimer = 0
@@ -431,6 +440,19 @@ export class Player {
 
   // ---- ledge grab / climb-up ---------------------------------------
 
+  /** Check if standing up from crouch has vertical clearance above the player's head. */
+  private hasHeadroomToStand(world: PhysicsWorld, extraHeight: number): boolean {
+    const probe = { x: this.position.x, y: this.position.y }
+    const result = moveBody(
+      world,
+      probe,
+      { halfWidth: this.halfWidth, halfHeight: this.halfHeight },
+      0,
+      extraHeight * 2,
+    )
+    return !result.hitCeiling
+  }
+
   /** Ray-test downward from the player's feet to find ledges, ladders, or low ceilings. */
   private testLedge(world: PhysicsWorld): LedgeTestResult {
     const { position, halfWidth, halfHeight } = this
@@ -443,29 +465,33 @@ export class Player {
     let ledgeY = position.y
     let ledgeXRange = { min: testXMin, max: testXMax }
 
-    // Probe downward: if we're falling and the bottom of our sweep would hit
-    // the underside of a platform, that's a ledge we can grab.
+    // Probe downward using a cloned position so physics queries never mutate player.position.
     const sweepDown = -0.5 // probe down 0.5 units
     const downHalfHeight = halfHeight + 0.2
+    const downProbe = { x: position.x, y: position.y }
     const downResult = moveBody(
       world,
-      position,
+      downProbe,
       { halfWidth, halfHeight: downHalfHeight },
       0,
       sweepDown,
     )
 
-    if (downResult.hitGround) {
-      foundLedge = true
-      ledgeY = position.y + sweepDown + halfHeight + 0.1 // the surface we hit
+    if (downResult.hitGround && downResult.hitCollider && this.velocity.y < 0) {
+      const surfaceStandY = downResult.hitCollider.maxY + halfHeight
+      if (surfaceStandY <= position.y + 0.35) {
+        foundLedge = true
+        ledgeY = surfaceStandY
+      }
     }
 
     // Check for low ceiling above head (crouch detection)
     const sweepUp = 0.5 // probe up 0.5 units
     const upHalfHeight = halfHeight + 0.2
+    const upProbe = { x: position.x, y: position.y }
     const upResult = moveBody(
       world,
-      position,
+      upProbe,
       { halfWidth, halfHeight: upHalfHeight },
       0,
       sweepUp,
@@ -618,27 +644,46 @@ export class Player {
 
   /** Update the logical state machine every frame. */
   private updateAnimationState(): void {
-    // Map internal state to animation state
-    const type = this.state.type
-
-    if (type === 'idle') {
-      if (Math.abs(this.velocity.x) > this.tuning.crouchSpeedThreshold) {
-        this.setAnimationState(PlayerAnimationState.Run)
-      } else {
-        this.setAnimationState(PlayerAnimationState.Idle)
-      }
-    } else if (type === 'run') {
-      this.setAnimationState(PlayerAnimationState.Run)
-    } else if (type === 'jump') {
-      this.setAnimationState(PlayerAnimationState.Jump)
-    } else if (type === 'fall') {
-      this.setAnimationState(PlayerAnimationState.Fall)
-    } else if (type === 'crouch') {
-      this.setAnimationState(PlayerAnimationState.Crouch)
-    } else if (type === 'climb') {
+    if (this.isClimbing) {
       this.setAnimationState(PlayerAnimationState.Climb)
-    } else if (type === 'push') {
+      return
+    }
+
+    if (this.ledgeGrabTimer > 0) {
+      this.setAnimationState(PlayerAnimationState.Climb)
+      return
+    }
+
+    if (this.isPushing) {
+      this.state = { type: 'push' }
       this.setAnimationState(PlayerAnimationState.Push)
+      return
+    }
+
+    if (this.crouching) {
+      this.state = { type: 'crouch' }
+      this.setAnimationState(PlayerAnimationState.Crouch)
+      return
+    }
+
+    if (!this.grounded) {
+      if (this.velocity.y > 0) {
+        this.state = { type: 'jump' }
+        this.setAnimationState(PlayerAnimationState.Jump)
+      } else {
+        this.state = { type: 'fall' }
+        this.setAnimationState(PlayerAnimationState.Fall)
+      }
+      return
+    }
+
+    if (Math.abs(this.velocity.x) > this.tuning.crouchSpeedThreshold) {
+      const direction: 1 | -1 = this.velocity.x >= 0 ? 1 : -1
+      this.state = { type: 'run', direction }
+      this.setAnimationState(PlayerAnimationState.Run)
+    } else {
+      this.state = { type: 'idle' }
+      this.setAnimationState(PlayerAnimationState.Idle)
     }
   }
 
@@ -695,37 +740,40 @@ export class Player {
   // ---- respawn ---------------------------------------------------
 
   /**
+   * Reset transient movement, input, and animation state without moving the player.
+   */
+  resetState(): void {
+    this.velocity.set(0, 0)
+    this.grounded = false
+    this.coyoteTimer = 0
+    this.ledgeGrabTimer = 0
+    this.jumpBufferTimer = 0
+    this.jumpHeld = false
+    this.facing = 1
+    this.crouching = false
+    this.isPushing = false
+    this.pushableEntity = null
+    this.currentSurfaceId = null
+    this.footstepTimer = 0.35
+    this.state = { type: 'idle' }
+    this.mesh.rotation.z = 0
+    this.setAnimationState(PlayerAnimationState.Idle)
+  }
+
+  /**
    * Step 9.4 — Teleport to an authored position (used by save/load continue).
    * Resets transient state and syncs the visual mesh.
    */
   teleport(x: number, y: number): void {
     this.position.set(x, y)
-    this.velocity.set(0, 0)
-    this.grounded = false
-    this.ledgeGrabTimer = 0
-    this.jumpBufferTimer = 0
-    this.jumpHeld = false
-    this.facing = 1
-    this.crouching = false
-    this.isPushing = false
-    this.pushableEntity = null
-    this.setAnimationState(PlayerAnimationState.Idle)
+    this.resetState()
     this.syncMesh(0)
   }
 
   respawn(): void {
     this.position.copy(this.spawn)
-    this.velocity.set(0, 0)
-    this.grounded = false
-    this.ledgeGrabTimer = 0
-    this.jumpBufferTimer = 0
-    this.jumpHeld = false
-    this.facing = 1
-    this.crouching = false
-    this.isPushing = false
-    this.pushableEntity = null
+    this.resetState()
     this.respawns += 1
-    this.setAnimationState(PlayerAnimationState.Idle)
     this.syncMesh(0)
   }
 }

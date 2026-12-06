@@ -30,7 +30,7 @@ Checkpoint: yes
 - Audit `disposeScene` and `session.dispose()` in `src/main.ts`, plus `Renderer.dispose()`, `ColliderDebugView`, and `CheckpointSystem` (including fade overlay positioning across wide levels where `x > 50`) for leaks or stale state on level transitions.
 Verify: `npm run typecheck`
 
-### Step 2.2 — Audit entities, input, audio, and UI overlays
+### Step 2.2 — Audit entities, input, audio, and UI overlays ✅
 - Audit `Player`, `Companion`, and `Enemy` (`src/entities/*.ts`) for mesh creation, `ToonMaterial` usage, physics edge cases, and `resetState()`/`respawn()` behavior during gameplay and chapter restarts.
 - Audit `InputManager`, `AudioManager`, and all UI modules (`MainMenu`, `PauseMenu`, `SettingsMenu`, `ChapterSelect`, `EndScreen`, `Hud`, `DebugPanel`, `ScreenTransition`) to ensure menus, focus management, key remapping, quality switching, and HUD prompts work without uncaught exceptions.
 - Fix any defects uncovered during the audit across `src/core/`, `src/entities/`, `src/systems/`, and `src/ui/`.
@@ -42,5 +42,10 @@ Verify: `npm run typecheck && npm run build`
 - Start the built app with `npm run preview` (or `npm run dev`) and exercise the full flow in a headless browser (or browser console check): boot to Main Menu, open Settings and toggle quality/resolution, open Chapter Select, start Play, move/jump/crouch/interact/toggle debug (`F3`) and free-fly (`F4`), pause (`Escape`), and transition between chapters.
 - Capture and assert zero `console.error`, zero `pageerror`, zero `THREE.WebGLProgram: Shader Error`, and zero WebGL warnings across the entire run.
 - Re-run `npm run typecheck && npm run build` after any final adjustments to confirm a clean build.
-Verify: `npm run typecheck && npm run build`
+Verify: npm run typecheck && npm run build
+
+## PHASE 4
+
+### Step 6 — final check
+do a final check of tthe phase 1 and phase 2 .. i skipped the test .. so make sure all the tests of all steps/phases pass and no bugs..
 Checkpoint: yes

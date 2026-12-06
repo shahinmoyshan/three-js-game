@@ -95,7 +95,7 @@ export class AudioManager {
   private readonly handleContextStateChange = (): void => {
     const context = this.context
     if (context && context.state === 'suspended') {
-      void context.resume()
+      void context.resume().catch(() => {})
     }
   }
 
@@ -175,18 +175,20 @@ export class AudioManager {
     const buffer = this.buffers.get(id)
     if (!context || context.state !== 'running' || !buffer) return null
 
+    const startTime = context.currentTime + Math.max(0, options.delay ?? 0)
     const source = context.createBufferSource()
     source.buffer = buffer
     const sourceGain = context.createGain()
     sourceGain.gain.value = Math.min(Math.max(options.volume ?? 1, 0), 1)
     source.connect(sourceGain)
     sourceGain.connect(this.sfxGain as GainNode)
-    source.start(options.delay ?? 0)
+    source.start(startTime)
 
     if (options.fadeOut && options.fadeOut > 0) {
-      const stopTime = context.currentTime + Math.max(buffer.duration - options.fadeOut, 0.05)
+      const stopTime = startTime + Math.max(buffer.duration, 0.05)
+      const fadeStart = Math.max(startTime, stopTime - options.fadeOut)
       source.stop(stopTime)
-      sourceGain.gain.setValueAtTime(sourceGain.gain.value, context.currentTime)
+      sourceGain.gain.setValueAtTime(sourceGain.gain.value, fadeStart)
       sourceGain.gain.linearRampToValueAtTime(0, stopTime)
     }
 
@@ -210,7 +212,9 @@ export class AudioManager {
    * (e.g. "footstep-stone"), falling back to the bare footstep id.
    */
   playFootstep(surface: string, options: SfxOptions = {}): AudioBufferSourceNode | null {
-    return this.playSfx(`footstep-${surface}`, options)
+    const surfaceId = `footstep-${surface}`
+    const id = this.buffers.has(surfaceId) ? surfaceId : SFX_IDS.footstep
+    return this.playSfx(id, options)
   }
 
   /** Interaction confirm / pickup / switch. */
@@ -330,7 +334,7 @@ export class AudioManager {
     const context = this.context
     if (context) {
       context.removeEventListener('statechange', this.handleContextStateChange)
-      void context.close()
+      void context.close().catch(() => {})
     }
     this.context = null
     this.masterGain = null
@@ -371,6 +375,6 @@ export class AudioManager {
     const context = this.context ?? this.getContext()
     if (!context) return
     if (context.state === 'running') return
-    void context.resume()
+    void context.resume().catch(() => {})
   }
 }

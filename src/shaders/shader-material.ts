@@ -11,19 +11,20 @@ export class ToonMaterial extends THREE.ShaderMaterial {
     transparent?: boolean
   } = {}) {
     // Extract color uniform value, default to gray
-    const baseColor = options.color !== undefined ? new THREE.Color(options.color) : new THREE.Color(0x6b8e9f)
+    const initialColor = options.color !== undefined ? new THREE.Color(options.color) : new THREE.Color(0x6b8e9f)
+    const transparent = options.transparent ?? false
 
     super({
       vertexShader: `
         varying vec3 vNormal;
         varying vec3 vViewDir;
-        varying float vDepth;
+        #include <fog_pars_vertex>
         void main() {
           vNormal = normalize(normalMatrix * normal);
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          vViewDir = normalize(cameraPosition - mvPosition.xyz);
-          vDepth = -mvPosition.z;
+          vViewDir = -mvPosition.xyz;
           gl_Position = projectionMatrix * mvPosition;
+          #include <fog_vertex>
         }
       `,
       fragmentShader: `
@@ -31,41 +32,38 @@ export class ToonMaterial extends THREE.ShaderMaterial {
         uniform float uRimPower;
         uniform float uRimStrength;
         uniform float uToonness;
-        uniform float uMaxDepth;
         varying vec3 vNormal;
         varying vec3 vViewDir;
-        varying float vDepth;
+        #include <fog_pars_fragment>
         void main() {
           vec3 base = uBaseColor;
           vec3 lightDir = normalize(vec3(0.45, 0.85, 0.55));
           float diffuse = pow(clamp(dot(normalize(vNormal), lightDir), 0.0, 1.0), uToonness);
           vec3 color = base * diffuse;
-          float facing = max(dot(normalize(vNormal), normalize(-vViewDir)), 0.0);
+          float facing = max(dot(normalize(vNormal), normalize(vViewDir)), 0.0);
           float rim = pow(1.0 - facing, uRimPower);
           color += base * rim * uRimStrength;
-          float viewDepth = -vDepth;
-          #ifdef USE_FOG
-            float fogFactor = smoothstep(fogNear, fogFar, viewDepth);
-            color = mix(color, fogColor, fogFactor);
-          #endif
           gl_FragColor = vec4(color, 1.0);
+          #include <fog_fragment>
         }
       `,
-      uniforms: {
-        uBaseColor: { value: baseColor },
-        uRimPower: { value: 2.0 },
-        uRimStrength: { value: 0.35 },
-        uToonness: { value: 0.5 },
-        uMaxDepth: { value: 50.0 },
-      },
+      uniforms: THREE.UniformsUtils.merge([
+        THREE.UniformsLib.fog,
+        {
+          uBaseColor: { value: initialColor },
+          uRimPower: { value: 2.0 },
+          uRimStrength: { value: 0.35 },
+          uToonness: { value: 0.5 },
+        },
+      ]),
       side: options.side ?? THREE.FrontSide,
-      transparent: options.transparent ?? false,
-      depthWrite: false,
+      transparent,
+      depthWrite: !transparent,
       fog: true,
     })
 
-    // Store the base color for potential later use
-    this.baseColor = baseColor
+    // Point baseColor at the merged uniform instance so mutations affect rendering
+    this.baseColor = this.uniforms.uBaseColor.value as THREE.Color
   }
 
   /** Base color of the material, used for uniform uploads. */

@@ -92,7 +92,7 @@ A small, cinematic side-scrolling puzzle-platformer built with three.js. The pla
 
 ---
 
-## Step 2: Level Pipeline
+## Step 2: Level Pipeline ✅
 
 **Goal:** a repeatable way to build and load levels so content creation is fast.
 

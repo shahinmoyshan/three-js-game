@@ -24,7 +24,7 @@ Checkpoint: yes
 
 ## Phase 2 — End-to-End Codebase and Asset Audit
 
-### Step 2.1 — Audit boot flow, level loading, and scene disposal
+### Step 2.1 — Audit boot flow, level loading, and scene disposal ✅
 - Inspect and verify `src/main.ts` boot lifecycle (`showLoading`, `loadLevel(0)`, `hideLoading`, `loop.start()`), adding error handling around initial `loadLevel(0)` so failures surface cleanly instead of leaving the loading overlay stuck.
 - Verify all level JSON files (`src/levels/test-room.json` and `level-01-tutorial.json` through `level-05-finale.json`) parse cleanly through `normalizeLevelSource`, `createLevelDataFromJSON`, and `loadLevelFromJSON` without invalid geometries or missing fields.
 - Audit `disposeScene` and `session.dispose()` in `src/main.ts`, plus `Renderer.dispose()`, `ColliderDebugView`, and `CheckpointSystem` (including fade overlay positioning across wide levels where `x > 50`) for leaks or stale state on level transitions.

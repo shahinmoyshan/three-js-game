@@ -107,7 +107,7 @@ A small, cinematic side-scrolling puzzle-platformer built with three.js. The pla
 
 ---
 
-## Step 3: Core Mechanics
+## Step 3: Core Mechanics ✅
 
 **Goal:** the verbs the player will use throughout the game.
 

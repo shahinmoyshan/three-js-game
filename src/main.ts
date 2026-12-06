@@ -35,7 +35,10 @@ addLighting(scene)
       colliders.register('level-' + i, new THREE.Box3(new THREE.Vector3(c.minX, c.minY, -0.6), new THREE.Vector3(c.maxX, c.maxY, 0.6)))
     }
 
-    const player = new Player({ spawn: loadResult.spawn, deathY: loadResult.deathY })
+    const player = new Player({ spawn: loadResult.spawn, deathY: loadResult.deathY, tuning: {
+      crouchHalfHeightFraction: 0.5,
+      crouchSpeedThreshold: 0.5,
+    } })
     scene.add(player.mesh)
 
     const cameraRig = new CameraRig()
@@ -62,6 +65,9 @@ addLighting(scene)
         debugPanel.toggle()
       } else if (event.action === 'toggleFreeFly') {
         freeFly.setEnabled(!freeFly.enabled)
+      } else if (event.action === 'crouch') {
+        // Crouch toggle is handled in the player update loop;
+        // we just record the input here for potential future use.
       }
     })
 
@@ -75,7 +81,8 @@ addLighting(scene)
         if (!freeFly.enabled) { cameraRig.follow(player.position.x, player.position.y, player.velocity.x, frameDelta) }
         renderer.render(scene, cameraRig.camera)
         const { calls, triangles } = renderer.webgl.info.render
-        debugPanel.setStats({ fps: loop.stats.fps, updatesPerSecond: loop.stats.updatesPerSecond, frameTimeMs: frameDelta * 1000, drawCalls: calls, triangles, playerState: describePlayer(player) })
+        const crouchState = player.isCrouching ? 'crouching' : 'standing'
+        debugPanel.setStats({ fps: loop.stats.fps, updatesPerSecond: loop.stats.updatesPerSecond, frameTimeMs: frameDelta * 1000, drawCalls: calls, triangles, playerState: describePlayer(player), crouchState })
       },
     })
     loop.start()
@@ -121,7 +128,8 @@ function fallbackSetup() {
       if (!freeFly.enabled) { cameraRig.follow(player.position.x, player.position.y, player.velocity.x, frameDelta) }
       renderer.render(scene, cameraRig.camera)
       const { calls, triangles } = renderer.webgl.info.render
-      debugPanel.setStats({ fps: loop.stats.fps, updatesPerSecond: loop.stats.updatesPerSecond, frameTimeMs: frameDelta * 1000, drawCalls: calls, triangles, playerState: describePlayer(player) })
+      const crouchState = player.isCrouching ? 'crouching' : 'standing'
+      debugPanel.setStats({ fps: loop.stats.fps, updatesPerSecond: loop.stats.updatesPerSecond, frameTimeMs: frameDelta * 1000, drawCalls: calls, triangles, playerState: describePlayer(player), crouchState })
     },
   })
   loop.start()

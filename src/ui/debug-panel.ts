@@ -6,6 +6,8 @@ export interface DebugStats {
   triangles: number
   /** Compact player readout: grounded state, speed, coyote/buffer windows. */
   playerState: string
+  /** Crouch state: "crouching" or "standing". */
+  crouchState: string
 }
 
 export interface DebugPanelOptions {
@@ -36,6 +38,7 @@ export class DebugPanel {
 
   private lastStatsRefresh = 0
   private visible = true
+  private readonly crouchElement: HTMLElement
 
   constructor(options: DebugPanelOptions) {
     this.onToggleColliders = options.onToggleColliders
@@ -56,6 +59,7 @@ export class DebugPanel {
         <div><dt>Draw calls</dt><dd data-stat="draws">—</dd></div>
         <div><dt>Triangles</dt><dd data-stat="triangles">—</dd></div>
         <div><dt>Player</dt><dd data-stat="player">—</dd></div>
+        <div><dt>Crouch</dt><dd data-stat="crouch">—</dd></div>
       </dl>
       <p class="debug-panel__input">
         <span>Last input</span>
@@ -80,6 +84,7 @@ export class DebugPanel {
     this.drawCallsElement = this.query('[data-stat="draws"]')
     this.trianglesElement = this.query('[data-stat="triangles"]')
     this.playerElement = this.query('[data-stat="player"]')
+    this.crouchElement = this.query('[data-stat="crouch"]')
     this.inputElement = this.query('[data-stat="input"]')
     this.colliderToggle = this.query<HTMLInputElement>('[data-toggle="colliders"]')
     this.freeFlyToggle = this.query<HTMLInputElement>('[data-toggle="freefly"]')
@@ -140,6 +145,8 @@ export class DebugPanel {
     this.drawCallsElement.textContent = stats.drawCalls.toLocaleString()
     this.trianglesElement.textContent = stats.triangles.toLocaleString()
     this.playerElement.textContent = stats.playerState
+    this.crouchElement.textContent = stats.crouchState
+    this.crouchElement.textContent = stats.crouchState
   }
 
   dispose(): void {

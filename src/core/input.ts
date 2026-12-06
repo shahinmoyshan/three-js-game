@@ -53,6 +53,11 @@ export const DEFAULT_ACTION_MAP: ActionMap = {
     { type: 'key', code: 'Space' },
     { type: 'gamepadButton', index: 0 },
   ],
+  crouch: [
+    { type: 'key', code: 'ShiftLeft' },
+    { type: 'key', code: 'ShiftRight' },
+    { type: 'gamepadButton', index: 4 },
+  ],
   interact: [
     { type: 'key', code: 'KeyE' },
     { type: 'gamepadButton', index: 2 },

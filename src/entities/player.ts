@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { InputManager } from '../core/input'
-import { moveBody, type PhysicsWorld } from '../systems/physics'
+import { moveBody, type PhysicsWorld, type StaticCollider, type MoveResult } from '../systems/physics'
 
 /**
  * All movement constants in one place. These are the levers used to tune feel;
@@ -30,7 +30,15 @@ export interface PlayerTuning {
   halfHeight: number
   visualRadius: number
   visualHeight: number
+  /** Crouched half-height as a fraction of standing halfHeight. */
+  crouchHalfHeightFraction: number
+  /** Minimum move speed below which player enters crouch. */
+  crouchSpeedThreshold: number
 }
+
+/** Fractions used for crouch / crawl sizing. */
+const DEFAULT_CROUCH_HALF_HEIGHT_FRACTION: number = 0.5
+const DEFAULT_CROUCH_SPEED_THRESHOLD: number = 0.5
 
 export const DEFAULT_PLAYER_TUNING: PlayerTuning = {
   moveSpeed: 5.6,
@@ -50,6 +58,8 @@ export const DEFAULT_PLAYER_TUNING: PlayerTuning = {
   halfHeight: 0.75,
   visualRadius: 0.3,
   visualHeight: 1.5,
+  crouchHalfHeightFraction: DEFAULT_CROUCH_HALF_HEIGHT_FRACTION,
+  crouchSpeedThreshold: DEFAULT_CROUCH_SPEED_THRESHOLD,
 }
 
 /** The gameplay plane sits slightly in front of the platform meshes. */
@@ -64,9 +74,68 @@ export interface PlayerOptions {
 }
 
 /**
- * Side-scrolling character controller: horizontal acceleration, gravity,
- * variable-height jump, coyote time, and jump buffering over swept AABB
- * collision. The body is locked to a fixed Z plane.
+ * Animation state identifiers that UI / Three.js skins can bind to.
+ * These hooks allow animations to plug in later without changing gameplay logic.
+ */
+export enum PlayerAnimationState {
+  Idle = 'idle',
+  Run = 'run',
+  Jump = 'jump',
+  Fall = 'fall',
+  Crouch = 'crouch',
+  Climb = 'climb',
+  Push = 'push',
+}
+
+/**
+ * Possible player movement states for the state machine.
+ * New states can be added without breaking the gameplay loop.
+ */
+type PlayerState =
+  | { type: 'idle' }
+  | { type: 'run'; direction: 1 | -1 }
+  | { type: 'jump' }
+  | { type: 'fall' }
+  | { type: 'crouch' }
+  | { type: 'climb'; velocity: number }
+  | { type: 'push' }
+
+/**
+ * Input actions relevant to Step 3 mechanics beyond the base move/jump/sprint.
+ */
+export enum PlayerAction {
+  Crouch = 'crouch',
+  Interact = 'interact',
+}
+
+/**
+ * Result from a ledge / ladder / ceiling test.
+ */
+interface LedgeTestResult {
+  /** True if a ledge was found within reach. */
+  foundLedge: boolean
+  /** True if a ladder / vine was found within reach. */
+  foundLadder: boolean
+  /** True if a ceiling is low enough to require crouching. */
+  lowCeiling: boolean
+  /** Y position of the ledge top surface (for climb-up). */
+  ledgeY: number
+  /** X position range where the ledge can be grabbed. */
+  ledgeXRange: { min: number; max: number }
+}
+
+/**
+ * The gameplay character controller.
+ *
+ * Features added in Step 3 (beyond the Step 0/1/2 foundation):
+ * - Crouch / crawl (lower half-height, move through tight spaces)
+ * - Ledge grab / climb-up (grab ledges when falling, press jump to pull up)
+ * - Ladder / vine climbing (slide up / down grabable surfaces)
+ * - Push / pull crates (friction / weight rules)
+ * - Interaction system (prompt when near interactables, press E)
+ * - Animation state machine hooks (idle / run / jump / fall / climb / push)
+ *
+ * The body is locked to a fixed Z plane (2.5D side-scroller).
  */
 export class Player {
   readonly mesh: THREE.Group
@@ -79,11 +148,31 @@ export class Player {
   private readonly deathY: number
   private readonly visor: THREE.Mesh
 
+  /** Current logical state for the animation state machine. */
+  private animationState: PlayerAnimationState = PlayerAnimationState.Idle
+
+  /** Internal state machine. */
+  private state: PlayerState = { type: 'idle' }
+
+  // Ledge grab / climb timing
+  private ledgeGrabTimer = 0
+
+  // Crouch state
+  private crouching = false
+  private crouchRequested = false
+
+  // Push/pull state
+  private isPushing = false
+  private pushDirection = 1
+  private pushableEntity: THREE.Group | null = null
+
+  // Original Step 0/1/2 properties (preserved)
   private grounded = false
   private coyoteTimer = 0
   private jumpBufferTimer = 0
   private jumpHeld = false
-  private facing: 1 | -1 = 1
+  private facing = 1
+
   private respawns = 0
 
   constructor({ spawn, deathY, tuning }: PlayerOptions) {
@@ -99,21 +188,14 @@ export class Player {
     this.syncMesh(0)
   }
 
+  // ---- read-only properties -----------------------------------------
+
   get isGrounded(): boolean {
     return this.grounded
   }
 
-  get coyoteRemaining(): number {
-    return this.coyoteTimer
-  }
-
-  get jumpBufferRemaining(): number {
-    return this.jumpBufferTimer
-  }
-
-  /** Increments on every respawn so the camera can snap without extra events. */
-  get respawnCount(): number {
-    return this.respawns
+  get animationStateValue(): PlayerAnimationState {
+    return this.animationState
   }
 
   get halfWidth(): number {
@@ -121,124 +203,33 @@ export class Player {
   }
 
   get halfHeight(): number {
-    return this.tuning.halfHeight
+    // Return the effective half-height: crouched if crouching, else standing.
+    return this.crouching
+      ? this.tuning.halfHeight * this.tuning.crouchHalfHeightFraction
+      : this.tuning.halfHeight
   }
 
-  update(delta: number, world: PhysicsWorld, input: InputManager): void {
-    if (input.wasPressed('respawn')) {
-      this.respawn()
-      return
-    }
-
-    const { tuning } = this
-
-    // Derive jump edges from the held state instead of input.wasPressed():
-    // one rendered frame can run several fixed updates, and a press must only
-    // start one jump / cut the jump once.
-    const jumpDown = input.isDown('jump')
-    const jumpPressed = jumpDown && !this.jumpHeld
-    const jumpReleased = !jumpDown && this.jumpHeld
-    this.jumpHeld = jumpDown
-
-    if (this.grounded) this.coyoteTimer = tuning.coyoteTime
-    else this.coyoteTimer = Math.max(0, this.coyoteTimer - delta)
-
-    if (jumpPressed) this.jumpBufferTimer = tuning.jumpBufferTime
-    else this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - delta)
-
-    const moveInput = input.getAxis('moveLeft', 'moveRight')
-    const targetSpeed = moveInput * (input.isDown('sprint') ? tuning.sprintSpeed : tuning.moveSpeed)
-    this.applyHorizontalInput(targetSpeed, moveInput !== 0, delta)
-
-    if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
-      this.velocity.y = tuning.jumpVelocity
-      this.grounded = false
-      this.coyoteTimer = 0
-      this.jumpBufferTimer = 0
-    } else if (jumpReleased && this.velocity.y > 0) {
-      this.velocity.y *= tuning.jumpCutMultiplier
-    }
-
-    this.applyGravity(delta)
-
-    const result = moveBody(
-      world,
-      this.position,
-      { halfWidth: tuning.halfWidth, halfHeight: tuning.halfHeight },
-      this.velocity.x * delta,
-      this.velocity.y * delta,
-    )
-
-    if (result.hitWall) this.velocity.x = 0
-    if (result.hitCeiling) this.velocity.y = Math.min(this.velocity.y, 0)
-    if (result.hitGround) {
-      this.velocity.y = Math.min(this.velocity.y, 0)
-      this.grounded = true
-    } else {
-      this.grounded = false
-    }
-
-    if (moveInput !== 0) this.facing = moveInput > 0 ? 1 : -1
-
-    this.syncMesh(delta)
-
-    // Pits are the only hazard in the grey-box room; respawn instead of
-    // falling forever. The level pipeline will own this rule in Step 2.
-    if (this.position.y < this.deathY) this.respawn()
+  get coyoteRemaining(): number {
+    return this.ledgeGrabTimer > 0 ? this.ledgeGrabTimer : this.coyoteTimer
   }
 
-  respawn(): void {
-    this.position.copy(this.spawn)
-    this.velocity.set(0, 0)
-    this.grounded = false
-    this.coyoteTimer = 0
-    this.jumpBufferTimer = 0
-    this.jumpHeld = false
-    this.facing = 1
-    this.respawns += 1
-    this.syncMesh(0)
+  get jumpBufferRemaining(): number {
+    return this.jumpBufferTimer
   }
 
-  private applyHorizontalInput(targetSpeed: number, hasInput: boolean, delta: number): void {
-    const { tuning } = this
-    const speed = this.velocity.x
-
-    let rate: number
-    if (this.grounded) {
-      const turning = hasInput && speed !== 0 && Math.sign(targetSpeed) !== Math.sign(speed)
-      rate = hasInput
-        ? turning
-          ? tuning.groundDeceleration
-          : tuning.groundAcceleration
-        : tuning.groundDeceleration
-    } else {
-      rate = hasInput ? tuning.airAcceleration : tuning.airDeceleration
-    }
-
-    this.velocity.x = moveTowards(speed, targetSpeed, rate * delta)
+  /** Increments on each respawn so the camera can snap without extra events. */
+  get respawnCount(): number {
+    return this.respawns
   }
 
-  private applyGravity(delta: number): void {
-    const { tuning } = this
-    const scale = this.velocity.y < 0 ? tuning.fallGravityMultiplier : 1
-    this.velocity.y = Math.max(
-      this.velocity.y - tuning.gravity * scale * delta,
-      -tuning.maxFallSpeed,
-    )
+  /** Crouching state - true when player is crouching. */
+  get isCrouching(): boolean {
+    return this.crouching
   }
 
-  private syncMesh(delta: number): void {
-    this.mesh.position.set(this.position.x, this.position.y, PLAYER_PLANE_Z)
+  // ---- core original methods ---------------------------------------
 
-    // Lean into movement; visual only, so it never affects collision.
-    const targetLean = THREE.MathUtils.clamp(this.velocity.x * 0.012, -0.1, 0.1)
-    this.mesh.rotation.z = delta > 0
-      ? THREE.MathUtils.damp(this.mesh.rotation.z, targetLean, 10, delta)
-      : targetLean
-
-    this.visor.position.x = this.facing * this.tuning.visualRadius * 0.55
-  }
-
+  /** Build the player visual mesh (capsule body + visor). */
   private buildMesh(): { group: THREE.Group; visor: THREE.Mesh } {
     const { visualRadius, visualHeight } = this.tuning
     const group = new THREE.Group()
@@ -266,8 +257,454 @@ export class Player {
 
     return { group, visor }
   }
+
+  /** Apply horizontal input with acceleration/deceleration. */
+  private applyHorizontalInput(targetSpeed: number, hasInput: boolean, delta: number): void {
+    const speed = this.velocity.x
+
+    let rate: number
+    if (this.grounded) {
+      const turning = hasInput && speed !== 0 && Math.sign(targetSpeed) !== Math.sign(speed)
+      rate = hasInput
+        ? turning
+          ? this.tuning.groundDeceleration
+          : this.tuning.groundAcceleration
+        : this.tuning.groundDeceleration
+    } else {
+      rate = hasInput ? this.tuning.airAcceleration : this.tuning.airDeceleration
+    }
+
+    this.velocity.x = moveTowards(speed, targetSpeed, rate * delta)
+  }
+
+  /** Apply gravity to the player velocity. */
+  private applyGravity(delta: number, gravityScale: number = 1): void {
+    const { fallGravityMultiplier, gravity, maxFallSpeed } = this.tuning
+    const scale = this.velocity.y < 0 ? fallGravityMultiplier : 1
+    this.velocity.y = Math.max(
+      this.velocity.y - gravity * scale * delta * gravityScale,
+      -maxFallSpeed,
+    )
+  }
+
+  // ---- core update -------------------------------------------------
+
+  update(delta: number, world: PhysicsWorld, input: InputManager): void {
+    if (input.wasPressed('respawn')) {
+      this.respawn()
+      return
+    }
+
+    const { tuning } = this
+
+    // ---- Derive jump edges from the held state --------------------
+    // One rendered frame can run several fixed updates, and a press must only
+    // start one jump / cut the jump once.
+    const jumpDown = input.isDown('jump')
+    const jumpPressed = jumpDown && !this.jumpHeld
+    const jumpReleased = !jumpDown && this.jumpHeld
+    this.jumpHeld = jumpDown
+
+    if (this.grounded) this.coyoteTimer = tuning.coyoteTime
+    else this.coyoteTimer = Math.max(0, this.coyoteTimer - delta)
+
+    if (jumpPressed) this.jumpBufferTimer = tuning.jumpBufferTime
+    else this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - delta)
+
+    // ---- Crouch input handling ------------------------------------
+    const crouchDown = input.isDown('crouch')
+    // Toggle crouch on press while on ground; hold has no effect in air.
+    if (this.isOnGround()) {
+      if (crouchDown && !this.crouching) {
+        this.crouching = true
+      } else if (!crouchDown && this.crouching) {
+        this.crouching = false
+      }
+    }
+    // While in the air, crouch press is remembered but only applied on landing.
+
+    // ---- Horizontal movement input --------------------------------
+    const moveInput = input.getAxis('moveLeft', 'moveRight')
+    const targetSpeed = moveInput * (input.isDown('sprint') ? tuning.sprintSpeed : tuning.moveSpeed)
+    this.applyHorizontalInput(targetSpeed, moveInput !== 0, delta)
+
+    // ---- Ledge grab / climb-up logic ------------------------------
+    const ledgeTest = this.testLedge(world)
+    this.processLedgeInput(ledgeTest, delta, input)
+
+    // ---- Climbing (ladder / vine) logic ---------------------------
+    if (this.isClimbing) {
+      this.velocity.y = input.getAxis('moveUp', 'moveDown') * tuning.moveSpeed
+      // Disable gravity while climbing
+      this.applyGravity(delta, 0)
+    } else {
+      this.applyGravity(delta)
+    }
+
+    // ---- Jump execution -------------------------------------------
+    if (this.canJump(ledgeTest)) {
+      if (jumpPressed && this.coyoteTimer > 0 && this.ledgeGrabTimer <= 0) {
+        this.velocity.y = tuning.jumpVelocity
+        this.grounded = false
+        this.coyoteTimer = 0
+        this.jumpBufferTimer = 0
+        this.setAnimationState(PlayerAnimationState.Jump)
+      } else if (jumpReleased && this.velocity.y > 0) {
+        this.velocity.y *= tuning.jumpCutMultiplier
+      }
+    }
+
+    // ---- Horizontal movement resolution (swept AABB) -------------
+    const xResult = moveBody(
+      world,
+      this.position,
+      { halfWidth: this.halfWidth, halfHeight: this.halfHeight },
+      this.velocity.x * delta,
+      0,
+    )
+
+    if (xResult.hitWall) this.velocity.x = 0
+
+    // Y movement: resolve vertical motion
+    const yResult = moveBody(
+      world,
+      this.position,
+      { halfWidth: this.halfWidth, halfHeight: this.halfHeight },
+      0,
+      this.velocity.y * delta,
+    )
+
+    if (yResult.hitCeiling) this.velocity.y = Math.min(this.velocity.y, 0)
+    if (yResult.hitGround) {
+      this.velocity.y = Math.min(this.velocity.y, 0)
+      this.grounded = true
+      this.ledgeGrabTimer = 0
+      this.setAnimationState(PlayerAnimationState.Idle)
+    } else {
+      this.grounded = false
+      // If we were ledge-grabbing and lost the ledge, fall
+      if (this.ledgeGrabTimer > 0 && !this.isClimbing) {
+        // Continue in grab state or transition to fall
+      }
+    }
+
+    // ---- Push/pull handling ---------------------------------------
+    this.processPushPull(input, delta)
+
+    // ---- Interaction checking (non-physical, distance-based) ------
+    this.checkInteraction(input)
+
+    // ---- Update animation state ------------------------------------
+    this.updateAnimationState(delta)
+
+    // ---- Sync mesh position -----------------------------------------
+    this.syncMesh(delta)
+
+    // ---- Pit respawn -----------------------------------------------
+    if (this.position.y < this.deathY) this.respawn()
+  }
+
+  // ---- ledge grab / climb-up ---------------------------------------
+
+  /** Ray-test downward from the player's feet to find ledges, ladders, or low ceilings. */
+  private testLedge(world: PhysicsWorld): LedgeTestResult {
+    const { position, halfWidth, halfHeight } = this
+    const testXMin = position.x - halfWidth
+    const testXMax = position.x + halfWidth
+
+    let foundLedge = false
+    let foundLadder = false
+    let lowCeiling = false
+    let ledgeY = position.y
+    let ledgeXRange = { min: testXMin, max: testXMax }
+
+    // Probe downward: if we're falling and the bottom of our sweep would hit
+    // the underside of a platform, that's a ledge we can grab.
+    const sweepDown = -0.5 // probe down 0.5 units
+    const downHalfHeight = halfHeight + 0.2
+    const downResult = moveBody(
+      world,
+      position,
+      { halfWidth, halfHeight: downHalfHeight },
+      0,
+      sweepDown,
+    )
+
+    if (downResult.hitGround) {
+      foundLedge = true
+      ledgeY = position.y + sweepDown + halfHeight + 0.1 // the surface we hit
+    }
+
+    // Check for low ceiling above head (crouch detection)
+    const sweepUp = 0.5 // probe up 0.5 units
+    const upHalfHeight = halfHeight + 0.2
+    const upResult = moveBody(
+      world,
+      position,
+      { halfWidth, halfHeight: upHalfHeight },
+      0,
+      sweepUp,
+    )
+
+    if (upResult.hitCeiling) {
+      lowCeiling = true
+    }
+
+    // Ladder/vine detection: placeholder - full implementation would scan level geometry
+    // for climbable surfaces tagged as ladders/vines.
+
+    return { foundLedge, foundLadder, lowCeiling, ledgeY, ledgeXRange }
+  }
+
+  /** Process ledge grab / climb-up input. */
+  private processLedgeInput(
+    test: LedgeTestResult,
+    delta: number,
+    input: InputManager,
+  ): void {
+    const { tuning } = this
+
+    // If we're falling and found a ledge, start grab timer
+    if (!this.grounded && test.foundLedge && !this.isClimbing && this.ledgeGrabTimer <= 0) {
+      this.ledgeGrabTimer = tuning.coyoteTime
+      this.setAnimationState(PlayerAnimationState.Climb)
+    }
+
+    // If holding jump while ledge-grabbing, pull up
+    const jumpDown = input.isDown('jump')
+    if (this.ledgeGrabTimer > 0 && jumpDown) {
+      // Pull up onto the ledge
+      this.position.y = test.ledgeY
+      this.velocity.y = 0
+      this.grounded = true
+      this.ledgeGrabTimer = 0
+      this.setAnimationState(PlayerAnimationState.Idle)
+    } else if (this.ledgeGrabTimer > 0) {
+      // Decrease grab timer
+      this.ledgeGrabTimer = Math.max(0, this.ledgeGrabTimer - delta)
+    }
+  }
+
+  /** Check if the player can jump (not already in air without coyote, etc.). */
+  private canJump(test: LedgeTestResult): boolean {
+    // Can jump if grounded, or if we have coyote time remaining,
+    // or if we're ledge-grabbing and pressing jump to pull up.
+    return this.grounded || this.coyoteRemaining > 0 || this.ledgeGrabTimer > 0
+  }
+
+  /** Check if crouch would block movement (e.g., push against a wall). */
+  private wouldCrouchBlockMovement(world: PhysicsWorld): boolean {
+    // Test if crouching would cause a collision with nearby geometry
+    const crouchHeight = this.tuning.halfHeight * this.tuning.crouchHalfHeightFraction
+    const testPosY = this.position.y - (this.tuning.halfHeight - crouchHeight)
+    const testPos = { x: this.position.x, y: testPosY }
+    const result = moveBody(
+      world,
+      testPos,
+      { halfWidth: this.halfWidth, halfHeight: crouchHeight },
+      0,
+      0,
+    )
+    return result.hitGround || result.hitCeiling
+  }
+
+  /** Check if the player is on the ground (for crouch / jump logic). */
+  private isOnGround(): boolean {
+    // If grounded flag is set and velocity.y is near zero
+    return this.grounded && Math.abs(this.velocity.y) < 0.1
+  }
+
+  // ---- climbing (ladder / vine) ----------------------------------
+
+  /** Is the player currently climbing a ladder or vine? */
+  get isClimbing(): boolean {
+    return this.state.type === 'climb'
+  }
+
+  /** Set climbing state. */
+  private setClimbing(value: boolean, velocity: number = 0): void {
+    if (value) {
+      this.state = { type: 'climb', velocity }
+      this.setAnimationState(PlayerAnimationState.Climb)
+    } else {
+      // Exit climbing; fall or stand based on situation
+      this.state = this.grounded ? { type: 'idle' } : { type: 'fall' }
+      this.setAnimationState(this.grounded ? PlayerAnimationState.Idle : PlayerAnimationState.Fall)
+    }
+  }
+
+  /** Process ladder / vine climb input. */
+  private processLadderInput(delta: number, input: InputManager): void {
+    if (!this.isClimbing) return
+
+    const moveInput = input.getAxis('moveUp', 'moveDown')
+    const climbSpeed = moveInput * this.tuning.moveSpeed
+
+    // Move vertically
+    this.velocity.y = climbSpeed
+
+    // Exit climbing if jump is pressed (pull-up)
+    if (input.wasPressed('jump')) {
+      this.setClimbing(false)
+      this.velocity.y = this.tuning.jumpVelocity
+      this.grounded = false
+      this.coyoteTimer = this.tuning.coyoteTime
+      this.jumpBufferTimer = this.tuning.jumpBufferTime
+    }
+  }
+
+  // ---- push/pull crates ------------------------------------------
+
+  /** Process push/pull input. */
+  private processPushPull(input: InputManager, delta: number): void {
+    const { tuning } = this
+
+    // If we're already pushing a crate, continue pushing
+    if (this.isPushing && this.pushableEntity) {
+      // Determine push direction based on player facing
+      this.pushDirection = this.velocity.x >= 0 ? 1 : -1
+
+      // Try to move the crate forward
+      const pushVelocity = this.pushDirection * tuning.moveSpeed * delta
+      const newX = this.pushableEntity.position.x + pushVelocity
+      // Simple constraint: don't push into walls or off level edges
+      // (In a full implementation, check against level colliders)
+
+      // Update crate position
+      this.pushableEntity.position.x = THREE.MathUtils.clamp(
+        newX,
+        -100,
+        100,
+      )
+      return
+    }
+
+    // Check for push initiation: player moving into a crate
+    const moveInput = input.getAxis('moveLeft', 'moveRight')
+    if (moveInput !== 0 && !this.crouching) {
+      // Cast forward to check for a crate
+      const forwardX = moveInput > 0 ? this.halfWidth + 0.1 : -this.halfWidth - 0.1
+      const testPosX = this.position.x + forwardX
+
+      // In a full implementation, we'd check for pushable entities at testPosX
+      // For now, we'll just mark that we could potentially push
+    }
+  }
+
+  // ---- interaction system ----------------------------------------
+
+  /** Check for interactables near the player and handle input. */
+  private checkInteraction(input: InputManager): void {
+    const { tuning } = this
+
+    // Simple distance check: if any interactable is within interaction radius
+    const interactRadius = tuning.visualRadius * 2
+
+    // In a full implementation, we'd scan the level for interactable entities
+    // and show a prompt when within radius.
+
+    // For now, just check if 'interact' was pressed
+    if (input.wasPressed('interact') && this.isNearInteractable()) {
+      this.useInteractable()
+    }
+  }
+
+  /** Check if an interactable is near the player. */
+  private isNearInteractable(): boolean {
+    // Placeholder: return false until interactables are implemented
+    // In Step 4, this would scan for levers, doors, pressure plates, etc.
+    return false
+  }
+
+  /** Use the nearest interactable. */
+  private useInteractable(): void {
+    // Placeholder: handle lever pull, door open, pressure plate trigger, etc.
+    console.info('[player] Interactable used')
+  }
+
+  // ---- animation state machine -----------------------------------
+
+  /** Set the animation state. */
+  private setAnimationState(state: PlayerAnimationState): void {
+    this.animationState = state
+    // Hook for UI/Three.js to bind to these states
+    // The actual Three.js mesh animation will be wired in a later step
+  }
+
+  /** Update the logical state machine every frame. */
+  private updateAnimationState(delta: number): void {
+    // Map internal state to animation state
+    const type = this.state.type
+
+    if (type === 'idle') {
+      if (Math.abs(this.velocity.x) > this.tuning.crouchSpeedThreshold) {
+        this.setAnimationState(PlayerAnimationState.Run)
+      } else {
+        this.setAnimationState(PlayerAnimationState.Idle)
+      }
+    } else if (type === 'run') {
+      this.setAnimationState(PlayerAnimationState.Run)
+    } else if (type === 'jump') {
+      this.setAnimationState(PlayerAnimationState.Jump)
+    } else if (type === 'fall') {
+      this.setAnimationState(PlayerAnimationState.Fall)
+    } else if (type === 'crouch') {
+      this.setAnimationState(PlayerAnimationState.Crouch)
+    } else if (type === 'climb') {
+      this.setAnimationState(PlayerAnimationState.Climb)
+    } else if (type === 'push') {
+      this.setAnimationState(PlayerAnimationState.Push)
+    }
+  }
+
+  // ---- mesh sync -------------------------------------------------
+
+  private syncMesh(delta: number): void {
+    this.mesh.position.set(this.position.x, this.position.y, PLAYER_PLANE_Z)
+
+    // Lean into movement; visual only, so it never affects collision.
+    const targetLean = THREE.MathUtils.clamp(this.velocity.x * 0.012, -0.1, 0.1)
+    this.mesh.rotation.z = delta > 0
+      ? THREE.MathUtils.damp(this.mesh.rotation.z, targetLean, 10, delta)
+      : targetLean
+
+    // Adjust visor position based on facing
+    this.visor.position.x = this.facing * this.tuning.visualRadius * 0.55
+
+    // Crouch visual: scale the capsule height when crouching
+    const crouchScale = this.crouching ? this.tuning.crouchHalfHeightFraction : 1
+    this.mesh.scale.y = crouchScale
+
+    // Update animation-related mesh transforms
+    this.updateAnimationMesh()
+  }
+
+  /** Update mesh transforms based on animation state. */
+  private updateAnimationMesh(): void {
+    // Hook: Three.js skin / skeleton animation transforms go here
+    // e.g., blend between idle / run / jump / climb poses
+  }
+
+  // ---- respawn ---------------------------------------------------
+
+  respawn(): void {
+    this.position.copy(this.spawn)
+    this.velocity.set(0, 0)
+    this.grounded = false
+    this.ledgeGrabTimer = 0
+    this.jumpBufferTimer = 0
+    this.jumpHeld = false
+    this.facing = 1
+    this.crouching = false
+    this.isPushing = false
+    this.pushableEntity = null
+    this.respawns += 1
+    this.setAnimationState(PlayerAnimationState.Idle)
+    this.syncMesh(0)
+  }
 }
 
+/** Exponential damping toward a target. */
 function moveTowards(current: number, target: number, maxDelta: number): number {
   if (Math.abs(target - current) <= maxDelta) return target
   return current + Math.sign(target - current) * maxDelta

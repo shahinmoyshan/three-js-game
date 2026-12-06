@@ -98,3 +98,61 @@ deployed anywhere that serves files.
 - TypeScript `strict` mode; avoid `any` in gameplay code.
 - Evergreen desktop browsers (current Chrome, Firefox, Safari, Edge).
 - Placeholder art is always grey-boxed first; final art swaps in without changing gameplay.
+
+---
+
+## Project Structure
+
+The codebase is organized by responsibility rather than by scene, so gameplay logic stays
+testable and the renderer stays swappable. This is the target layout; the directories are
+created when the project is bootstrapped in Step 0.
+
+```
+lana-3js/
+├── index.html               # Vite entry document
+├── public/                  # static files served as-is by Vite
+│   ├── models/              # Blender-exported .glb characters, props, kit pieces
+│   ├── textures/            # painterly textures, foliage cards, UI art
+│   └── audio/               # music, ambience, and sound effects
+├── src/
+│   ├── core/                # runtime plumbing, no game rules
+│   │   ├── loop.ts          # fixed-timestep game loop
+│   │   ├── renderer.ts      # WebGL renderer, resize, pixel ratio
+│   │   ├── camera.ts        # angled 2.5D camera rig
+│   │   ├── input.ts         # keyboard/gamepad action mapping
+│   │   ├── assets.ts        # GLTF/texture/audio loader with progress
+│   │   └── audio.ts         # Howler wrapper and volume groups
+│   ├── entities/            # player, companion, enemies, interactables
+│   ├── systems/             # physics, triggers/puzzles, AI, checkpoints, save/load
+│   ├── levels/              # level JSON files and the level loader
+│   ├── ui/                  # HUD, menus, dialogue
+│   ├── shaders/             # custom GLSL (toon, grass sway, fog, post-processing)
+│   └── main.ts              # entry point: boots core, registers systems, loads a level
+├── docs/                    # design and planning documents
+└── README.md
+```
+
+### Module boundaries
+
+- **`core/`** depends on three.js (and Howler) only. It never imports gameplay modules, so the
+  loop, camera, input, and audio stay reusable and easy to debug in isolation.
+- **`systems/`** own cross-entity logic — collision and movement resolution, trigger graphs,
+  AI, checkpoints, persistence. They define the interfaces that entities implement.
+- **`entities/`** describe gameplay objects and their state (player, companion, enemies,
+  levers, crates). They are updated by systems and do not own the game loop.
+- **`levels/`** hold authored content only: spawn points, platforms, triggers, checkpoints, and
+  collision data as JSON. Gameplay content is configured here, never hardcoded in entities.
+- **`ui/`** reads game state through a narrow interface and sends commands back; it never
+  mutates gameplay objects directly.
+- **`shaders/`** are standalone GLSL modules consumed by materials in `core/` or `entities/`.
+- **`main.ts`** is the single composition root. It constructs the runtime, registers systems,
+  and loads the starting level; nothing else wires top-level dependencies.
+
+### Naming
+
+- Files and directories use `kebab-case` (e.g. `player-controller.ts`,
+  `pressure-plate.ts`).
+- Classes, types, and interfaces use `PascalCase`; functions and variables use `camelCase`.
+- Constants use `SCREAMING_SNAKE_CASE`.
+- Each module has one clear responsibility and one primary export; shared types live beside
+  the system that owns them.

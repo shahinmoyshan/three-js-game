@@ -41,7 +41,7 @@ A small, cinematic side-scrolling puzzle-platformer built with three.js. The pla
 
 ---
 
-## 3. Suggested Project Structure
+## 3. Suggested Project Structure ✅
 
 ```
 /src

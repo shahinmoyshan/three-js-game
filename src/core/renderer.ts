@@ -24,7 +24,7 @@ export class Renderer {
   readonly webgl: THREE.WebGLRenderer
 
   private readonly container: HTMLElement
-  private readonly maxPixelRatio: number
+  private maxPixelRatio: number
   private readonly resizeListeners = new Set<ResizeListener>()
   private readonly size: ViewportSize = { width: 1, height: 1 }
   private readonly resizeObserver: ResizeObserver
@@ -55,6 +55,12 @@ export class Renderer {
 
   get canvas(): HTMLCanvasElement {
     return this.webgl.domElement
+  }
+
+  /** Step 9.3 — Quality presets adjust the pixel-ratio cap at runtime. */
+  setMaxPixelRatio(value: number): void {
+    this.maxPixelRatio = Math.max(0.5, value)
+    this.resize()
   }
 
   /** Runs the listener immediately with the current size, then on every resize. */

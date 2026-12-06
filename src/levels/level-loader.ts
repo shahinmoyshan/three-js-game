@@ -59,6 +59,124 @@ export const DEFAULT_LEVELS: LevelSelectorOption[] = [
   { value: 'level-05-finale', label: 'Finale', description: 'Final chase and escape' },
 ]
 
+/**
+ * Step 9.5 — The chapters that make up the playable story, in order.
+ * The test room stays in DEFAULT_LEVELS for debugging but is not a chapter.
+ */
+export const STORY_LEVELS: LevelSelectorOption[] = DEFAULT_LEVELS.filter(
+  (level) => level.value !== 'test-room',
+)
+
+/**
+ * Level sources are bundled by Vite as raw text. The authored JSON files use
+ * `//` comments, so they are parsed with a small comment stripper instead of
+ * JSON.parse directly. Bundling also keeps levels working in the production
+ * build (fetching them from a filesystem path only ever worked by accident).
+ */
+const levelSources = import.meta.glob('./*.json', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+}) as Record<string, string>
+
+/** Removes `//` and block comments from JSON text, leaving string contents intact. */
+export function stripJsonComments(text: string): string {
+  let result = ''
+  let inString = false
+  let escaped = false
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+
+    if (inString) {
+      result += char
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+
+    if (char === '"') {
+      inString = true
+      result += char
+      continue
+    }
+
+    if (char === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++
+      result += '\n'
+      continue
+    }
+
+    if (char === '/' && text[i + 1] === '*') {
+      i += 2
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++
+      i++
+      continue
+    }
+
+    result += char
+  }
+
+  return result
+}
+
+/**
+ * Turns the authored level source into strict JSON: strips comments, converts
+ * `0xRRGGBB` color literals to decimal, and drops trailing commas. All three
+ * are used in the level files for readability.
+ */
+export function normalizeLevelSource(text: string): string {
+  const withoutComments = stripJsonComments(text)
+  let result = ''
+  let inString = false
+  let escaped = false
+
+  for (let i = 0; i < withoutComments.length; i++) {
+    const char = withoutComments[i]
+
+    if (inString) {
+      result += char
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+
+    if (char === '"') {
+      inString = true
+      result += char
+      continue
+    }
+
+    // 0x4a6570 → 4879728 (JSON has no hex number literals).
+    if (char === '0' && withoutComments[i + 1] === 'x') {
+      let j = i + 2
+      let hex = ''
+      while (j < withoutComments.length && /[0-9a-fA-F]/.test(withoutComments[j])) {
+        hex += withoutComments[j]
+        j++
+      }
+      if (hex.length > 0) {
+        result += String(parseInt(hex, 16))
+        i = j - 1
+        continue
+      }
+    }
+
+    // Drop a comma directly before a closing brace/bracket.
+    if (char === ',') {
+      let j = i + 1
+      while (j < withoutComments.length && /\s/.test(withoutComments[j])) j++
+      if (withoutComments[j] === '}' || withoutComments[j] === ']') continue
+    }
+
+    result += char
+  }
+
+  return result
+}
+
 /** The currently loaded level index, starts at 0 (first in DEFAULT_LEVELS). */
 let currentLevelIndex = 0
 
@@ -73,11 +191,11 @@ export function getAvailableLevels(): LevelSelectorOption[] {
  * Selects a level by its value string and returns the LevelLoadResult.
  * Updates the internal currentLevelIndex so the selector can track position.
  */
-export function selectLevel(levelValue: string): Promise<LevelLoadResult> {
+export async function selectLevel(levelValue: string): Promise<LevelLoadResult> {
   const option = DEFAULT_LEVELS.find((opt: any) => opt.value === levelValue)
   if (!option) {
     console.error('[level] Unknown level: ' + levelValue)
-    return Promise.resolve({
+    return {
       success: false, error: 'Unknown level: ' + levelValue,
       root: new THREE.Group(), colliders: [],
       spawn: { x: 0, y: 0 }, deathY: -3,
@@ -85,11 +203,24 @@ export function selectLevel(levelValue: string): Promise<LevelLoadResult> {
       meshes: [],
       enemies: [],
       triggers: [],
-    })
+    }
   }
   currentLevelIndex = DEFAULT_LEVELS.indexOf(option)
-  const filePath = '/home/shahin/projects/lana-3js/src/levels/' + levelValue + '.json'
-  return loadLevelFile(filePath)
+
+  const source = levelSources[`./${levelValue}.json`]
+  if (!source) {
+    const error = `Level source not found: ${levelValue}.json`
+    console.error('[level] ' + error)
+    return {
+      success: false, error,
+      root: new THREE.Group(), colliders: [],
+      spawn: { x: 0, y: 0 }, deathY: -3,
+      cameraBounds: { minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity },
+      meshes: [], enemies: [], triggers: [],
+    }
+  }
+
+  return loadLevelText(source)
 }
 
 /** Returns the index of the currently selected level. */
@@ -266,13 +397,32 @@ export function loadLevel(raw: unknown, paths?: { glb?: string }): LevelLoadResu
   return loadLevelFromJSON(levelData)
 }
 
-/* Internal: load a level from a JSON file path (relative to project root). */
+/* Internal: parses bundled level text (comments / hex colors allowed) and builds the level. */
+function loadLevelText(source: string): LevelLoadResult {
+  try {
+    const raw: unknown = JSON.parse(normalizeLevelSource(source))
+    return loadLevel(raw)
+  } catch (error) {
+    console.error('[level] Failed to parse level source:', error)
+    const root = new THREE.Group()
+    root.name = 'level-error'
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : String(error),
+      root, colliders: [], spawn: { x: 0, y: 0 }, deathY: -3,
+      cameraBounds: { minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity },
+      meshes: [], enemies: [], triggers: [],
+    }
+  }
+}
+
+/* Internal: load a level from a URL (kept for externally hosted level files). */
 export async function loadLevelFile(filePath: string): Promise<LevelLoadResult> {
   try {
     const response = await fetch(filePath, { cache: 'no-store' })
     if (!response.ok) throw new Error('Failed to load level file: ' + response.status + ' ' + response.statusText)
-    const raw = await response.json()
-    return loadLevel(raw)
+    const source = await response.text()
+    return loadLevelText(source)
   } catch (error) {
     console.error('[level] Failed to load level from ' + filePath + ':', error)
     const root = new THREE.Group()

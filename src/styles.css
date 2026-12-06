@@ -245,3 +245,481 @@ body {
     transition: none;
   }
 }
+
+/* Game flow menus (Step 9) ------------------------------------------------ */
+
+.game-menu {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+}
+
+.game-menu[hidden] {
+  display: none;
+}
+
+.game-menu__backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(6, 10, 13, 0.7);
+  backdrop-filter: blur(6px);
+}
+
+.game-menu__panel {
+  position: relative;
+  margin: auto;
+  width: min(360px, calc(100vw - 48px));
+  padding: 30px 26px 24px;
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  text-align: center;
+}
+
+.game-menu__panel--settings {
+  text-align: left;
+}
+
+.game-menu__title {
+  margin: 0;
+  font-size: clamp(0.85rem, 2.4vw, 1.15rem);
+  font-weight: 500;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.game-menu__title--settings {
+  font-size: 1rem;
+}
+
+.game-menu__tagline {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.game-menu__buttons {
+  display: grid;
+  gap: 10px;
+  margin-top: 26px;
+}
+
+.game-menu__btn {
+  appearance: none;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: rgba(127, 211, 193, 0.06);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: background 150ms ease;
+}
+
+.game-menu__btn:hover:not(:disabled) {
+  background: rgba(127, 211, 193, 0.14);
+}
+
+.game-menu__btn--primary {
+  background: rgba(127, 211, 193, 0.14);
+  border-color: rgba(127, 211, 193, 0.45);
+  color: var(--accent);
+}
+
+.game-menu__btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.game-menu__btn:focus-visible,
+.settings-menu__slider:focus-visible,
+.settings-menu__row input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .game-menu__panel {
+    width: calc(100vw - 32px);
+    padding: 24px 18px 18px;
+  }
+}
+
+/* HUD and input prompts (Step 9.7) --------------------------------------- */
+
+.hud {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+}
+
+.hud[hidden] {
+  display: none;
+}
+
+.hud__hint {
+  position: absolute;
+  top: 18px;
+  left: 18px;
+  max-width: min(420px, calc(100vw - 36px));
+  padding: 9px 13px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.6;
+  backdrop-filter: blur(8px);
+}
+
+.hud__prompt {
+  position: absolute;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border: 1px solid var(--panel-border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  letter-spacing: 0.03em;
+  backdrop-filter: blur(8px);
+}
+
+.hud__caption {
+  position: absolute;
+  bottom: 74px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(620px, 80vw);
+  color: var(--ink);
+  font-size: 14px;
+  font-style: italic;
+  text-align: center;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+.prompt-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.55em;
+  margin: 0 2px;
+  padding: 1px 5px;
+  border: 1px solid var(--panel-border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: rgba(230, 238, 240, 0.08);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.prompt-key--gamepad {
+  border-color: rgba(127, 211, 193, 0.4);
+  border-radius: 999px;
+  color: var(--accent);
+}
+
+/* Screen fade and chapter cards (Step 9.5) -------------------------------- */
+
+.screen-fade {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  background: #000;
+  opacity: 0;
+  transition: opacity 380ms ease;
+  pointer-events: none;
+}
+
+.screen-fade.is-visible {
+  opacity: 1;
+}
+
+.chapter-card {
+  position: fixed;
+  inset: 0;
+  z-index: 26;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity 500ms ease, transform 500ms ease;
+}
+
+.chapter-card.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.chapter-card[hidden] {
+  display: none;
+}
+
+.chapter-card__eyebrow {
+  margin: 0;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+}
+
+.chapter-card__title {
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(1.4rem, 4vw, 2.4rem);
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen-fade,
+  .chapter-card {
+    transition: none;
+  }
+}
+
+/* Chapter select (Step 9.5) ----------------------------------------------- */
+
+.game-menu__panel--chapters {
+  width: min(480px, calc(100vw - 48px));
+}
+
+.chapter-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 22px;
+}
+
+.chapter-list__btn {
+  appearance: none;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: rgba(127, 211, 193, 0.05);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chapter-list__btn:hover:not(:disabled) {
+  background: rgba(127, 211, 193, 0.13);
+}
+
+.chapter-list__btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.chapter-list__index {
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.chapter-list__body {
+  display: grid;
+  gap: 2px;
+}
+
+.chapter-list__name {
+  font-size: 14px;
+}
+
+.chapter-list__description {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.chapter-list__state {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Settings (Step 9.3) ----------------------------------------------------- */
+
+.game-menu__panel--settings {
+  width: min(520px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+.settings-menu {
+  display: grid;
+  gap: 20px;
+  margin-top: 18px;
+}
+
+.settings-section {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-section__title {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+
+.settings-menu__row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) 2fr 48px;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.settings-menu__row--split {
+  grid-template-columns: 1fr auto;
+}
+
+.settings-menu__value {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--accent);
+  text-align: right;
+}
+
+.settings-menu__slider {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.settings-menu__select {
+  padding: 6px 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  background: rgba(10, 17, 21, 0.9);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.game-menu__btn--compact {
+  width: auto;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+
+.settings-controls {
+  display: grid;
+  gap: 6px;
+}
+
+.settings-controls__row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.settings-controls__label {
+  color: var(--ink);
+}
+
+.settings-controls__btn {
+  appearance: none;
+  padding: 4px 9px;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.settings-controls__btn:hover,
+.settings-controls__btn[aria-pressed="true"] {
+  border-color: rgba(127, 211, 193, 0.5);
+  color: var(--accent);
+}
+
+.settings-controls__status {
+  min-height: 1.2em;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.settings-menu__footer {
+  margin-top: 20px;
+}
+
+/* End screen (Step 9.8) --------------------------------------------------- */
+
+.game-menu__panel--end {
+  width: min(460px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+.end-screen__eyebrow {
+  margin: 0 0 10px;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+}
+
+.end-screen__credits {
+  display: grid;
+  gap: 12px;
+  margin: 24px 0 0;
+}
+
+.end-screen__credit {
+  display: grid;
+  gap: 2px;
+}
+
+.end-screen__credit dt {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.end-screen__credit dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.end-screen__thanks {
+  margin: 22px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+}

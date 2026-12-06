@@ -66,6 +66,10 @@ export const DEFAULT_ACTION_MAP: ActionMap = {
     { type: 'key', code: 'KeyC' },
     { type: 'gamepadButton', index: 3 },
   ],
+  distractEnemies: [
+    { type: 'key', code: 'KeyC' },
+    { type: 'gamepadButton', index: 3 },
+  ],
   sprint: [
     { type: 'key', code: 'ShiftLeft' },
     { type: 'key', code: 'ShiftRight' },
@@ -73,7 +77,7 @@ export const DEFAULT_ACTION_MAP: ActionMap = {
   ],
   respawn: [
     { type: 'key', code: 'KeyR' },
-    { type: 'gamepadButton', index: 9 },
+    { type: 'gamepadButton', index: 8 },
   ],
   freeFlyUp: [
     { type: 'key', code: 'KeyE' },
@@ -85,6 +89,10 @@ export const DEFAULT_ACTION_MAP: ActionMap = {
   ],
   toggleDebug: [{ type: 'key', code: 'F3' }],
   toggleFreeFly: [{ type: 'key', code: 'F4' }],
+  pauseToggle: [
+    { type: 'key', code: 'Escape' },
+    { type: 'gamepadButton', index: 9 },
+  ],
 }
 
 interface GamepadSnapshot {
@@ -106,11 +114,15 @@ export class InputManager {
   private readonly heldKeys = new Set<string>()
   private readonly actionListeners = new Set<ActionListener>()
 
+  /** False while a menu overlay owns the keyboard, so native focus works. */
+  private gameplayActive = true
+
   private values = new Map<string, number>()
   private previousValues = new Map<string, number>()
   private sources = new Map<string, InputSource>()
   private pressed = new Set<string>()
   private released = new Set<string>()
+  private lastSource: InputSource = 'keyboard'
 
   constructor(actionMap: ActionMap = DEFAULT_ACTION_MAP) {
     this.actionMap = cloneActionMap(actionMap)
@@ -129,6 +141,13 @@ export class InputManager {
 
   /** Call once per rendered frame, before fixed updates. */
   update(): void {
+    if (!this.gameplayActive) {
+      // Menus are up: drop any stuck edges without polling gameplay input.
+      this.pressed = new Set<string>()
+      this.released = new Set<string>()
+      return
+    }
+
     const gamepad = this.pollGamepad()
     const nextValues = new Map<string, number>()
     const nextSources = new Map<string, InputSource>()
@@ -166,6 +185,14 @@ export class InputManager {
     this.sources = nextSources
     this.pressed = new Set(pressedNow)
     this.released = new Set(releasedNow)
+
+    // Remember which device the player last used so UI prompts can follow it.
+    for (const [action, source] of nextSources) {
+      if (source === 'gamepad' && (nextValues.get(action) ?? 0) > 0) {
+        this.lastSource = 'gamepad'
+        break
+      }
+    }
 
     for (const action of pressedNow) {
       this.emit({
@@ -211,6 +238,16 @@ export class InputManager {
     return [...(this.actionMap.get(action) ?? [])]
   }
 
+  /** Whether gameplay input is currently owned by the game or a menu. */
+  get isGameplayActive(): boolean {
+    return this.gameplayActive
+  }
+
+  /** The device used for the most recent input, for keyboard/gamepad prompts. */
+  get lastInputSource(): InputSource {
+    return this.lastSource
+  }
+
   setBindings(action: string, bindings: readonly Binding[]): void {
     this.actionMap.set(action, [...bindings])
   }
@@ -218,6 +255,29 @@ export class InputManager {
   resetBindings(): void {
     this.actionMap = cloneActionMap(DEFAULT_ACTION_MAP)
     this.previousValues.clear()
+  }
+
+  /** Toggles gameplay input; menus (and the pause/settings state) own the keyboard. */
+  setGameplayActive(active: boolean): void {
+    this.gameplayActive = active
+    if (!active) this.heldKeys.clear()
+  }
+
+  /**
+   * Polls one action's gamepad bindings while menus own the input.
+   * Used for Start-to-resume, where the full input update is suspended.
+   */
+  pollMenuAction(action: string): boolean {
+    const gamepad = this.pollGamepad()
+    if (!gamepad) return false
+    const bindings = this.actionMap.get(action) ?? []
+    return bindings.some((binding) => {
+      if (binding.type === 'gamepadButton') return gamepad.buttons[binding.index]?.pressed ?? false
+      if (binding.type === 'gamepadAxis') {
+        return applyDeadzone((gamepad.axes[binding.axis] ?? 0) * binding.direction) > 0
+      }
+      return false
+    })
   }
 
   onAction(listener: ActionListener): () => void {
@@ -291,15 +351,18 @@ export class InputManager {
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    if (!this.gameplayActive) return
     if (this.isEditableTarget(event.target)) return
     if (!this.isBoundKey(event.code)) return
 
     event.preventDefault()
     if (event.repeat) return
+    this.lastSource = 'keyboard'
     this.heldKeys.add(event.code)
   }
 
   private readonly handleKeyUp = (event: KeyboardEvent): void => {
+    if (!this.gameplayActive) return
     if (!this.isBoundKey(event.code)) return
     event.preventDefault()
     this.heldKeys.delete(event.code)

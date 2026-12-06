@@ -52,11 +52,12 @@ export class CheckpointSystem {
       color: this.fadeColor,
       opacity: 0,
       transparent: true,
-      depthTest: true,
+      depthTest: false,
       depthWrite: false,
     })
     this.fadeOverlay = new THREE.Mesh(geometry, material)
-    this.fadeOverlay.position.z = -1 // Behind everything
+    this.fadeOverlay.position.z = 5
+    this.fadeOverlay.renderOrder = 9999
   }
 
   /** Get the fade overlay mesh (add to scene). */

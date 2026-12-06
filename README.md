@@ -197,9 +197,12 @@ up. The level pipeline in Step 2 will replace this scaffold with authored conten
 | Move | `A` / `D` or `←` / `→` | Left stick or D-pad |
 | Move up / down | `W` / `S` or `↑` / `↓` | Left stick or D-pad |
 | Jump | `Space` | A |
+| Crouch | `Shift` | LB |
 | Interact | `E` | X |
-| Call companion | `C` | Y |
+| Call companion / distract | `C` | Y |
 | Sprint | `Shift` | RT |
+| Respawn | `R` | Back |
+| Pause | `Esc` | Start |
 | Toggle debug panel | `F3` | — |
 | Toggle free-fly camera | `F4` | — |
 

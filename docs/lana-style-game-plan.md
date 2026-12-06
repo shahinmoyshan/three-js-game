@@ -207,7 +207,7 @@ A small, cinematic side-scrolling puzzle-platformer built with three.js. The pla
 
 ---
 
-## Step 9: Game Flow and UI
+## Step 9: Game Flow and UI ✅
 
 **Goal:** everything around the gameplay that makes it feel like a real game.
 

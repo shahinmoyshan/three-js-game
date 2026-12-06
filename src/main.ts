@@ -3,118 +3,133 @@ import './styles.css'
 import { GameLoop } from './core/loop'
 import { Renderer } from './core/renderer'
 import { AudioManager } from './core/audio'
-import { Player } from './entities/player'
-import { Companion } from './entities/companion'
-import { Enemy, type EnemyWaypoint, type HidingSpot } from './entities/enemies'
-import { DebugPanel } from './ui/debug-panel'
 import { InputManager } from './core/input'
 import { CameraRig, FreeFlyCamera } from './core/camera'
 import { ColliderDebugView } from './core/debug-draw'
-import { selectLevel, type LevelLoadResult, DEFAULT_LEVELS, getCurrentLevelIndex } from './levels/level-loader'
+import { Player } from './entities/player'
+import { Companion } from './entities/companion'
+import { Enemy, type EnemyWaypoint, type HidingSpot } from './entities/enemies'
+import { selectLevel, STORY_LEVELS, type LevelLoadResult } from './levels/level-loader'
 import { Trigger } from './systems/trigger-system'
 import { CheckpointSystem } from './systems/checkpoint-system'
 import { type StaticCollider } from './systems/physics'
+import {
+  type GameSettings,
+  type QualityLevel,
+  loadSettings,
+  saveSettings,
+  loadGame,
+  saveGame,
+  hasSave,
+  clearGame,
+  loadProgress,
+  saveProgress,
+  loadBindings,
+  saveBindings,
+} from './systems/save-load'
+import { DebugPanel } from './ui/debug-panel'
+import { MainMenu } from './ui/main-menu'
+import { PauseMenu } from './ui/pause-menu'
+import { SettingsMenu } from './ui/settings-menu'
+import { ChapterSelect } from './ui/chapter-select'
+import { EndScreen } from './ui/end-screen'
+import { Hud } from './ui/hud'
+import { ScreenTransition } from './ui/screen-transition'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { FilmPass } from 'three/examples/jsm/postprocessing/FilmPass.js'
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 
-// --- Game functions ---
+// --- Shared helpers -------------------------------------------------------
 
-// Time-of-day state (0.0 = night, 1.0 = day), animated per level
-let timeOfDay = 0.0
+/** Base time of day per chapter (0 = night, 1 = day), drifting very slowly. */
+const TIME_OF_DAY_BY_LEVEL = [0.72, 0.55, 0.18, 0.4, 0.82]
 
-// Flicker timer for ambient light
-let flickerTimer = 0.0
+const QUALITY_PIXEL_RATIO: Record<QualityLevel, number> = { low: 1, medium: 1.5, high: 2 }
 
-// Interactable highlight (Step 7.10) — Box3Helper shown while the player is near one
-let interactableHelper: THREE.Box3Helper | null = null
-let highlightedCollider: StaticCollider | null = null
+const NIGHT_SKY = new THREE.Color(0x0d1520)
+const DAY_SKY = new THREE.Color(0x9fb8c9)
+const NIGHT_SUN = new THREE.Color(0x22304a)
+const DAY_SUN = new THREE.Color(0xfff0d8)
 
-/** Step 7.10 — Show/hide the visual interactable cue for the collider the player is near. */
-function updateInteractableHighlight(scene: THREE.Scene, colliders: readonly StaticCollider[], player: Player): void {
-  const collider = player.getNearInteractableCollider({ colliders })
-  if (collider === highlightedCollider) return
-
-  if (interactableHelper) {
-    scene.remove(interactableHelper)
-    interactableHelper.dispose()
-    interactableHelper = null
-  }
-  highlightedCollider = collider
-
-  if (!collider) return
-
-  const helper = new THREE.Box3Helper(
-    new THREE.Box3(
-      new THREE.Vector3(collider.minX, collider.minY, -0.6),
-      new THREE.Vector3(collider.maxX, collider.maxY, 0.6),
-    ),
-    0x7dff8a,
-  )
-  helper.renderOrder = 998
-  helper.frustumCulled = false
-  scene.add(helper)
-  interactableHelper = helper
+/** Tutorial hint text per trigger event, with `{action}` prompt tokens. */
+const TRIGGER_HINTS: Record<string, string> = {
+  'show-movement-hint': 'Move with {moveLeft} {moveRight}',
+  'show-jump-hint': 'Jump with {jump}',
+  'show-ledge-hint': 'Grab a ledge by jumping toward it',
+  'show-interact-hint': 'Interact with {interact}',
+  'companion-call-activated': 'Call your companion with {callCompanion}',
+  'companion-go-activated': 'Your companion follows close behind',
+  'companion-follow-start': 'Your companion follows close behind',
+  'squeeze-activated': 'Your companion can squeeze through narrow gaps',
+  'player-entered-hiding': 'Hiding breaks the enemy line of sight',
+  'distraction-activated': 'Distract enemies with {callCompanion}',
+  'chase-sequence-start': 'Chase! Keep moving with {moveLeft} {moveRight}',
+  'level-completed': 'Level complete!',
+  'companion-final-follow': 'Follow your companion to the exit',
 }
 
-function describePlayer(player: Player) {
+function hintForTrigger(onEnter: string): string {
+  return TRIGGER_HINTS[onEnter] ?? onEnter
+}
+
+function describePlayer(player: Player): string {
   const speed = Math.abs(player.velocity.x).toFixed(1)
   const state = player.isGrounded ? 'ground' : player.velocity.y > 0 ? 'rise' : 'fall'
   let label = state + ' ' + speed
-  if (!player.isGrounded && player.coyoteRemaining > 0) { label += ' · coyote ' + player.coyoteRemaining.toFixed(2) }
-  if (player.jumpBufferRemaining > 0) { label += ' · buffer ' + player.jumpBufferRemaining.toFixed(2) }
+  if (!player.isGrounded && player.coyoteRemaining > 0) label += ' · coyote ' + player.coyoteRemaining.toFixed(2)
+  if (player.jumpBufferRemaining > 0) label += ' · buffer ' + player.jumpBufferRemaining.toFixed(2)
   return label
 }
 
-function addLighting(target: THREE.Scene): void {
+function addLighting(target: THREE.Scene): { sun: THREE.DirectionalLight; flickerLight: THREE.AmbientLight } {
   const hemisphere = new THREE.HemisphereLight(0xb8d4e3, 0x1a2529, 1.05)
   target.add(hemisphere)
 
-  // Main sun directional light
   const sun = new THREE.DirectionalLight(0xfff0d8, 2.5)
-  sun.position.set(8, 18, 14); sun.castShadow = true
-  sun.shadow.mapSize.set(2048, 2048); sun.shadow.camera.left = -28; sun.shadow.camera.right = 28
-  sun.shadow.camera.top = 18; sun.shadow.camera.bottom = -12; sun.shadow.camera.near = 1; sun.shadow.camera.far = 70
-  sun.shadow.bias = -0.0004; sun.target.position.set(13, 1, 0)
+  sun.position.set(8, 18, 14)
+  sun.castShadow = true
+  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.camera.left = -28
+  sun.shadow.camera.right = 28
+  sun.shadow.camera.top = 18
+  sun.shadow.camera.bottom = -12
+  sun.shadow.camera.near = 1
+  sun.shadow.camera.far = 70
+  sun.shadow.bias = -0.0004
+  sun.target.position.set(13, 1, 0)
   target.add(sun, sun.target)
 
-  // Ambient light for night-time ambience
   const flickerLight = new THREE.AmbientLight(0x101b20, 1.0)
   target.add(flickerLight)
 
-  // Store references for animated lighting / time-of-day updates
-  const scene = target as THREE.Scene
-  scene.userData.flickerLight = flickerLight
-  scene.userData.sun = sun
-  scene.userData.background = scene.background
-  scene.userData.fog = scene.fog
+  return { sun, flickerLight }
 }
 
 /** Step 7.9 — Shift the sun and sky/fog colors with the current time of day. */
-function applyTimeOfDay(scene: THREE.Scene, timeOfDay: number): void {
-  const sun = scene.userData.sun as THREE.DirectionalLight
-  const background = scene.userData.background as THREE.Color
-  const fog = scene.userData.fog as THREE.Fog
-
+function applyTimeOfDay(scene: THREE.Scene, sun: THREE.DirectionalLight, timeOfDay: number): void {
+  const background = scene.background instanceof THREE.Color ? scene.background : null
+  const fog = scene.fog instanceof THREE.Fog ? scene.fog : null
   const dayness = Math.pow(timeOfDay, 2.2)
 
-  // Sun: dim at night, warm at day
   sun.intensity = 0.25 + 2.2 * dayness
-  sun.color = new THREE.Color(0x22304a).lerp(new THREE.Color(0xfff0d8), dayness)
+  sun.color.copy(NIGHT_SUN).lerp(DAY_SUN, dayness)
 
-  // Sky and fog follow the time of day
-  const nightSky = new THREE.Color(0x0d1520)
-  const daySky = new THREE.Color(0x9fb8c9)
-  background.copy(nightSky).lerp(daySky, dayness)
-  fog.color.copy(background)
+  if (background) {
+    background.copy(NIGHT_SKY).lerp(DAY_SKY, dayness)
+    if (fog) fog.color.copy(background)
+  }
 }
 
-/** Step 7.8 — Create a dust particle system. */
+/** Step 7.8 — Dust motes drifting in the foreground. */
 function createDustParticles(): THREE.Group {
   const group = new THREE.Group()
   group.name = 'dust-particles'
-  group.position.z = 2 // FOREGROUND layer
+  group.position.z = 2
 
-  // Create dust motes as small planes
-  const moteCount = 50
-  for (let i = 0; i < moteCount; i++) {
+  for (let i = 0; i < 50; i++) {
     const geometry = new THREE.PlaneGeometry(0.1 * Math.random(), 0.1 * Math.random())
     const material = new THREE.MeshBasicMaterial({
       color: 0x9b9b9b,
@@ -122,19 +137,12 @@ function createDustParticles(): THREE.Group {
       opacity: 0.6 + Math.random() * 0.3,
     })
     const mote = new THREE.Mesh(geometry, material)
-    // Random position across the level width and some height range
-    mote.position.set(
-      Math.random() * 60 - 30,
-      Math.random() * 10 - 2,
-      0
-    )
-    // Random rotation
+    mote.position.set(Math.random() * 60 - 30, Math.random() * 10 - 2, 0)
     mote.rotation.z = Math.random() * Math.PI * 2
-    // Store velocity for animation
     mote.userData.velocity = new THREE.Vector3(
       (Math.random() - 0.5) * 0.02,
       (Math.random() - 0.5) * 0.02,
-      0
+      0,
     )
     group.add(mote)
   }
@@ -142,16 +150,13 @@ function createDustParticles(): THREE.Group {
   return group
 }
 
-/** Step 7.8 — Create firefly particle system. */
+/** Step 7.8 — Fireflies bobbing in the background. */
 function createFireflyParticles(): THREE.Group {
-  // Fireflies are only visible in foreground/background at night
-  // For now, create a small number if the level has night-time feel
   const group = new THREE.Group()
   group.name = 'firefly-particles'
-  group.position.z = -10 // BACKGROUND layer
+  group.position.z = -10
 
-  const count = 20
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < 20; i++) {
     const geometry = new THREE.PlaneGeometry(0.05, 0.05)
     const material = new THREE.MeshBasicMaterial({
       color: 0xffd700,
@@ -159,18 +164,15 @@ function createFireflyParticles(): THREE.Group {
       opacity: 0.8,
     })
     const firefly = new THREE.Mesh(geometry, material)
-    // Start somewhere in the level area
     firefly.position.set(
       Math.random() * 60 - 30,
       Math.random() * 10 - 2,
-      -10 + Math.random() * 5
+      -10 + Math.random() * 5,
     )
-    // Fireflies bob up and down and move slowly
     firefly.userData = {
       baseY: firefly.position.y,
       amplitude: 0.3 + Math.random() * 0.5,
       speed: 0.5 + Math.random() * 0.5,
-      rotation: Math.random() * Math.PI * 2,
     }
     group.add(firefly)
   }
@@ -181,215 +183,250 @@ function createFireflyParticles(): THREE.Group {
 function setupCompanionGoals(companion: Companion, levelValue: string): void {
   switch (levelValue) {
     case 'level-02-companion':
-      // Companion go to platform
       companion.setDestination(new THREE.Vector2(18, 0.05))
       break
     case 'level-04-combined':
     case 'level-05-finale':
-      // Companion follow to exit
       companion.setDestination(new THREE.Vector2(51, 0.05))
       break
     default:
-      // No specific goal for other levels
       break
   }
 }
 
-function showHint(text: string): void {
-  const hintContainer = document.getElementById('hint-container')
-  if (hintContainer) {
-    hintContainer.textContent = text
-    hintContainer.style.display = 'block'
-  }
-}
-
-function hideHint(): void {
-  const hintContainer = document.getElementById('hint-container')
-  if (hintContainer) {
-    hintContainer.style.display = 'none'
-  }
-}
-
-// Handle trigger activation
-function handleTriggers(playerPos: THREE.Vector2, levelTriggers: any[], triggerMap: Map<string, Trigger>): void {
+function handleTriggers(playerPos: THREE.Vector2, levelTriggers: NonNullable<LevelLoadResult['triggers']>, triggerMap: Map<string, Trigger>): void {
   for (const triggerData of levelTriggers) {
     const trigger = triggerMap.get(triggerData.id)
     if (!trigger) continue
 
-    const { x: px, y: py } = playerPos
-    const { x: tx, y: ty } = triggerData.position
-    const { width: tw, height: th } = triggerData.size
+    const withinX = playerPos.x >= triggerData.position.x - triggerData.size.width / 2 && playerPos.x <= triggerData.position.x + triggerData.size.width / 2
+    const withinY = playerPos.y >= triggerData.position.y - triggerData.size.height / 2 && playerPos.y <= triggerData.position.y + triggerData.size.height / 2
 
-    // Simple AABB check for trigger area
-    const withinX = px >= tx - tw / 2 && px <= tx + tw / 2
-    const withinY = py >= ty - th / 2 && py <= ty + th / 2
-
-    if (withinX && withinY) {
-      // Player is inside trigger area - activate
-      trigger.activate()
-    } else {
-      // Player is outside - deactivate
-      trigger.deactivate()
-    }
+    if (withinX && withinY) trigger.activate()
+    else trigger.deactivate()
   }
 }
 
-// Level completion setup
-function setupLevelCompletion(
-  triggers: Map<string, Trigger>,
-  levelId: string,
-  levelIndex: number,
-  loadLevelNext: (index: number) => Promise<void>
-): void {
-  // Check for level completion when exit trigger is activated
-  const exitTrigger = triggers.get('exit-trigger')
-  if (exitTrigger) {
-    exitTrigger.onActivate(() => {
-      console.info('[game] Level completed!', levelId)
-      // Load next level
-      const nextIndex = levelIndex + 1
-      loadLevelNext(nextIndex).then(() => {
-        // Level progression started
-      }).catch(err => {
-        console.error('[game] Failed to load next level:', err)
-      })
-    })
+function disposeMaterial(material: THREE.Material | THREE.Material[]): void {
+  if (Array.isArray(material)) {
+    for (const entry of material) disposeMaterial(entry)
+    return
   }
-
-  // Check for chase sequence start
-  const chaseTrigger = triggers.get('chase-start-trigger')
-  if (chaseTrigger) {
-    chaseTrigger.onActivate(() => {
-      console.info('[game] Chase sequence started!')
-      // Enemies already chase player based on detection meter
-      // This trigger just marks the start of a scripted chase
-    })
+  for (const value of Object.values(material)) {
+    if (value instanceof THREE.Texture) value.dispose()
   }
+  material.dispose()
 }
 
-// Handle trigger activation
-// Initialize Three.js scene and lighting
-function initScene(container: HTMLElement) {
-  const renderer = new Renderer({ container })
-  const scene = new THREE.Scene()
-  scene.background = new THREE.Color(0x101b20)
-  scene.fog = new THREE.Fog(0x101b20, 24, 55)
-  addLighting(scene)
-  return { renderer, scene }
+function disposeScene(scene: THREE.Scene): void {
+  scene.traverse((object) => {
+    const mesh = object as THREE.Mesh
+    if (mesh.geometry) mesh.geometry.dispose()
+    if (mesh.material) disposeMaterial(mesh.material)
+  })
+  scene.clear()
 }
 
-// Start with the first level
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()))
+}
+
+/** One loaded chapter's runtime: world, entities, camera, post-processing. */
+interface LevelSession {
+  index: number
+  scene: THREE.Scene
+  player: Player
+  cameraRig: CameraRig
+  composer: EffectComposer
+  bloomPass: UnrealBloomPass
+  smaaPass: SMAAPass
+  freeFly: FreeFlyCamera
+  checkpointSystem: CheckpointSystem
+  colliders: ColliderDebugView
+  enemies: Enemy[]
+  update(delta: number): void
+  render(delta: number): void
+  dispose(): void
+}
+
+interface SessionOptions {
+  playerPosition?: { x: number; y: number }
+  checkpoint?: { x: number; y: number } | null
+}
+
+// --- Game ----------------------------------------------------------------
+
 ;(async () => {
   const container = document.getElementById('app')
   if (!container) throw new Error('Missing #app element in index.html')
 
-  const { renderer, scene } = initScene(container)
-
-  // Step 8.1 — Audio manager (ambient loops, music layers, one-shot SFX, volume groups)
+  const renderer = new Renderer({ container })
   const audioManager = new AudioManager()
-  scene.userData.audio = audioManager
 
-  // UI overlay for trigger hints (simple DOM-based)
-  const hintContainer = document.createElement('div')
-  hintContainer.id = 'hint-container'
-  hintContainer.style.position = 'absolute'
-  hintContainer.style.top = '20px'
-  hintContainer.style.left = '20px'
-  hintContainer.style.right = 'auto'
-  hintContainer.style.bottom = 'auto'
-  hintContainer.style.padding = '8px 12px'
-  hintContainer.style.background = 'rgba(0,0,0,0.7)'
-  hintContainer.style.color = '#e8e0cf'
-  hintContainer.style.borderRadius = '4px'
-  hintContainer.style.fontFamily = 'sans-serif'
-  hintContainer.style.zIndex = '100'
-  hintContainer.style.display = 'none'
-  document.body.appendChild(hintContainer)
+  let settings: GameSettings = loadSettings()
+  let progress = loadProgress()
+  // A save implies the player reached that chapter, even if progress was lost.
+  const bootSave = loadGame()
+  if (bootSave) {
+    progress.unlockedLevel = Math.max(progress.unlockedLevel, Math.min(bootSave.levelIndex, STORY_LEVELS.length - 1))
+  }
 
-  // Track current level progression
-  let currentLevelIndex = getCurrentLevelIndex()
+  const input = new InputManager()
+  const savedBindings = loadBindings()
+  if (savedBindings) {
+    for (const [action, bindings] of Object.entries(savedBindings)) input.setBindings(action, bindings)
+  }
 
-  // Level completion tracking
-// @ts-ignore - declared for future use
-  const COMPLETED_LEVELS: Set<string> = new Set()
+  const hud = new Hud({ input, subtitlesEnabled: () => settings.subtitles })
+  const transition = new ScreenTransition()
 
-  // @ts-ignore - three examples jsm postprocessing modules
-const EffectComposerModule = await import('three/examples/jsm/postprocessing/EffectComposer')
-// @ts-ignore
-const RenderPassModule = await import('three/examples/jsm/postprocessing/RenderPass')
-// @ts-ignore
-const UnrealBloomPassModule = await import('three/examples/jsm/postprocessing/UnrealBloomPass')
-// @ts-ignore
-const FilmPassModule = await import('three/examples/jsm/postprocessing/FilmPass')
-// @ts-ignore
-const SMAAPassModule = await import('three/examples/jsm/postprocessing/SMAAPass')
-// @ts-ignore
-const ShaderPassModule = await import('three/examples/jsm/postprocessing/ShaderPass')
-const EffectComposer = EffectComposerModule.EffectComposer
-const RenderPass = RenderPassModule.RenderPass
-const UnrealBloomPass = UnrealBloomPassModule.UnrealBloomPass
-const FilmPass = FilmPassModule.FilmPass
-const SMAAPass = SMAAPassModule.SMAAPass
-const ShaderPass = ShaderPassModule.ShaderPass
+  type Screen = 'boot' | 'menu' | 'playing' | 'paused' | 'chapters' | 'end'
+  let screen: Screen = 'boot'
+  let settingsOpen = false
+  let settingsOrigin: 'main' | 'pause' = 'main'
+  let session: LevelSession | null = null
+  let currentLevelIndex = 0
+  let transitioning = false
 
-  // Load a level and handle progression
-  async function loadLevelByIndex(index: number): Promise<void> {
-    // Cap index at available levels
-    const cappedIndex = Math.max(0, Math.min(index, DEFAULT_LEVELS.length - 1))
-    currentLevelIndex = cappedIndex
+  function applyAudioSettings(next: GameSettings): void {
+    audioManager.setMasterVolume(next.masterVolume)
+    audioManager.setMusicVolume(next.musicVolume)
+    audioManager.setSfxVolume(next.sfxVolume)
+    audioManager.setMuted(next.muted)
+  }
 
-    const loadResult: LevelLoadResult = await selectLevel(DEFAULT_LEVELS[cappedIndex].value)
+  /** Step 9.3 — Quality controls pixel ratio, shadows and the expensive passes. */
+  function applyQuality(quality: QualityLevel): void {
+    renderer.setMaxPixelRatio(QUALITY_PIXEL_RATIO[quality])
+    renderer.webgl.shadowMap.enabled = quality !== 'low'
+    if (!session) return
+    session.bloomPass.enabled = quality !== 'low'
+    session.smaaPass.enabled = quality !== 'low'
+    session.scene.traverse((object) => {
+      if (object instanceof THREE.DirectionalLight) object.castShadow = quality !== 'low'
+    })
+  }
+
+  applyAudioSettings(settings)
+  applyQuality(settings.quality)
+
+  function syncInput(): void {
+    const active = screen === 'playing' && !settingsOpen && !transitioning
+    input.setGameplayActive(active)
+    hud.setVisible(active)
+    // Menus keep focus on their buttons; gameplay wants the keyboard back.
+    if (active) (document.activeElement as HTMLElement | null)?.blur()
+  }
+
+  function persistCurrentRun(): void {
+    if (!session) return
+    const checkpoint = session.checkpointSystem.getCheckpoint()
+    saveGame({
+      version: 1,
+      levelIndex: currentLevelIndex,
+      levelValue: STORY_LEVELS[currentLevelIndex].value,
+      playerX: session.player.position.x,
+      playerY: session.player.position.y,
+      checkpointX: checkpoint.x,
+      checkpointY: checkpoint.y,
+      settings,
+      updatedAt: Date.now(),
+    })
+    mainMenu.refresh()
+  }
+
+  // --- Loading overlay ----------------------------------------------------
+
+  const loadingOverlay = document.getElementById('loading')
+  const loadingStatus = document.getElementById('loading-status')
+  const loadingFill = document.getElementById('loading-fill')
+
+  function setLoadingProgress(value: number, status?: string): void {
+    if (status && loadingStatus) loadingStatus.textContent = status
+    if (loadingFill) loadingFill.style.width = `${Math.round(Math.min(1, Math.max(0, value)) * 100)}%`
+  }
+
+  function showLoading(status: string, value = 0): void {
+    if (!loadingOverlay) return
+    loadingOverlay.classList.remove('is-done')
+    loadingOverlay.style.display = 'grid'
+    setLoadingProgress(value, status)
+  }
+
+  function hideLoading(): void {
+    if (!loadingOverlay) return
+    loadingOverlay.classList.add('is-done')
+    window.setTimeout(() => {
+      loadingOverlay.style.display = 'none'
+    }, 400)
+  }
+
+  // --- Level lifecycle ----------------------------------------------------
+
+  async function loadLevel(
+    index: number,
+    options: SessionOptions & { onProgress?: (value: number, status?: string) => void } = {},
+  ): Promise<boolean> {
+    const capped = Math.max(0, Math.min(index, STORY_LEVELS.length - 1))
+    options.onProgress?.(0.08, `Loading ${STORY_LEVELS[capped].label}…`)
+    const loadResult = await selectLevel(STORY_LEVELS[capped].value)
+    options.onProgress?.(0.62, 'Building world…')
 
     if (!loadResult.success) {
-      console.error('[main] Failed to load level:', loadResult.error)
-      return
+      console.error('[game] Failed to load level:', loadResult.error)
+      return false
     }
 
-    // Add level root to scene
+    session?.dispose()
+    session = createSession(capped, loadResult, options)
+    currentLevelIndex = capped
+    applyQuality(settings.quality)
+    options.onProgress?.(1, 'Ready')
+    return true
+  }
+
+  function createSession(index: number, loadResult: LevelLoadResult, options: SessionOptions): LevelSession {
+    const scene = new THREE.Scene()
+    scene.background = new THREE.Color(0x101b20)
+    scene.fog = new THREE.Fog(0x101b20, 24, 55)
+    const { sun, flickerLight } = addLighting(scene)
     scene.add(loadResult.root)
-    scene.userData.levelRoot = loadResult.root
 
-    // Build hiding spots from level geometry (platforms named 'hiding')
+    // Hiding spots come from level geometry named 'hiding…'.
     const hidingSpotData: HidingSpot[] = []
-    for (const mesh of loadResult.root.children) {
-      if (mesh instanceof THREE.Mesh && mesh.name && mesh.name.includes('hiding')) {
-        const box = new THREE.Box3().setFromObject(mesh)
-        hidingSpotData.push({
-          minX: box.min.x,
-          minY: box.min.y,
-          maxX: box.max.x,
-          maxY: box.max.y,
-        })
+    loadResult.root.traverse((object) => {
+      if (object instanceof THREE.Mesh && object.name.includes('hiding')) {
+        const box = new THREE.Box3().setFromObject(object)
+        hidingSpotData.push({ minX: box.min.x, minY: box.min.y, maxX: box.max.x, maxY: box.max.y })
       }
-    }
+    })
 
-    const colliders = new ColliderDebugView()
-    scene.add(colliders.root)
+    const colliderView = new ColliderDebugView()
+    scene.add(colliderView.root)
+    loadResult.colliders.forEach((collider, i) => {
+      colliderView.register('level-' + i, new THREE.Box3(
+        new THREE.Vector3(collider.minX, collider.minY, -0.6),
+        new THREE.Vector3(collider.maxX, collider.maxY, 0.6),
+      ))
+    })
 
-    for (let i = 0; i < loadResult.colliders.length; i++) {
-      const c = loadResult.colliders[i]
-      colliders.register('level-' + i, new THREE.Box3(new THREE.Vector3(c.minX, c.minY, -0.6), new THREE.Vector3(c.maxX, c.maxY, 0.6)))
-    }
-
-    // Create player
-    const player = new Player({ spawn: loadResult.spawn, deathY: loadResult.deathY, tuning: {
-      crouchHalfHeightFraction: 0.5,
-      crouchSpeedThreshold: 0.5,
-    }, audio: audioManager })
+    const player = new Player({
+      spawn: loadResult.spawn,
+      // Lethal falls are owned by the checkpoint system below so the fade and
+      // checkpoint respawn are the single source of truth.
+      deathY: -Infinity,
+      tuning: { crouchHalfHeightFraction: 0.5, crouchSpeedThreshold: 0.5 },
+      audio: audioManager,
+    })
     scene.add(player.mesh)
+    if (options.playerPosition) player.teleport(options.playerPosition.x, options.playerPosition.y)
 
-    // Create enemies from level data
     const enemies: Enemy[] = []
     for (const enemyData of loadResult.enemies || []) {
-      const waypoints: EnemyWaypoint[] = enemyData.waypoints || [
-        { x: enemyData.spawn.x, y: enemyData.spawn.y }
-      ]
+      const waypoints: EnemyWaypoint[] = enemyData.waypoints || [{ x: enemyData.spawn.x, y: enemyData.spawn.y }]
       const enemy = new Enemy({
         spawn: enemyData.spawn,
-        tuning: {
-          visionRange: enemyData.visionRange ?? 12,
-          visionAngle: enemyData.visionAngle ?? 90,
-        },
+        tuning: { visionRange: enemyData.visionRange ?? 12, visionAngle: enemyData.visionAngle ?? 90 },
         waypoints,
         audio: audioManager,
       })
@@ -397,167 +434,74 @@ const ShaderPass = ShaderPassModule.ShaderPass
       enemies.push(enemy)
     }
 
-    // Create companion
-    const companion = new Companion({ spawn: { x: loadResult.spawn.x - 3, y: loadResult.spawn.y }, tuning: {
-      followDistance: 3.0,
-      followHeightOffset: 0.5,
-    }, audio: audioManager })
+    const companion = new Companion({
+      spawn: { x: loadResult.spawn.x - 3, y: loadResult.spawn.y },
+      tuning: { followDistance: 3.0, followHeightOffset: 0.5 },
+      audio: audioManager,
+    })
     scene.add(companion.mesh)
-    scene.userData = scene.userData || {}
-    scene.userData.companion = companion
-    scene.userData.enemies = enemies
+    setupCompanionGoals(companion, STORY_LEVELS[index].value)
 
-    // === Trigger system setup ===
-    // Create triggers from level data
-    const triggers: Map<string, Trigger> = new Map()
-
+    // Triggers: area entry drives hints and the level exit.
+    const triggers = new Map<string, Trigger>()
     for (const triggerData of loadResult.triggers || []) {
       const trigger = new Trigger(triggerData.id)
-      trigger.toggle() // start inactive, activate on player enter
-
-      // Store reference and set up event handling
       triggers.set(triggerData.id, trigger)
-
-      // Set up hint system for area triggers
       if (triggerData.onEnter) {
-        trigger.onActivate(() => {
-          const eventMap: Record<string, string> = {
-            'tutorial-movement': 'Movement: Use A/D or arrow keys to move',
-            'tutorial-jump': 'Jump: Use Space bar',
-            'tutorial-ledge': 'Ledge Grab: Jump near a falling edge',
-            'tutorial-interact': 'Interact: Press E near objects',
-            'companion-call': 'Companion: Press C to call your companion',
-            'companion-go': 'Companion Go: Move near companion to follow',
-            'squeeze-activated': 'Squeeze: Companion can squeeze through narrow gaps',
-            'player-entered-hiding': 'Hiding: Move behind cover to break line of sight',
-            'distraction-activated': 'Distraction: Press C to distract enemies',
-            'chase-sequence-start': 'Chase: Enemy spotted! Run to safety!',
-            'level-completed': 'Level Complete: Reach the exit!',
-            'companion-final-follow': 'Companion: Follow your companion to the exit',
-          }
-          const hint = eventMap[triggerData.onEnter ?? ''] || triggerData.onEnter || 'Trigger activated'
-          showHint(hint)
-        })
-
-        trigger.onDeactivate(() => {
-          hideHint()
-        })
+        trigger.onActivate(() => hud.setHint(hintForTrigger(triggerData.onEnter!)))
+        trigger.onDeactivate(() => hud.setHint(null))
       }
     }
+    triggers.get('exit-trigger')?.onActivate(() => onLevelComplete(index))
+    triggers.get('chase-start-trigger')?.onActivate(() => console.info('[game] Chase sequence started!'))
 
-    // Set up companion goals from level data
-    setupCompanionGoals(companion, DEFAULT_LEVELS[cappedIndex].value)
-
-    // Player death/respawn with fade
+    // Checkpoints / death respawn with a fade.
+    const initialCheckpoint = options.checkpoint ?? loadResult.spawn
     const checkpointSystem = new CheckpointSystem(
-      { deathY: -3, fadeDuration: 0.5, fadeColor: 0x000000 },
-      new THREE.Vector2(-5, 0.05)
+      { deathY: loadResult.deathY, fadeDuration: 0.5, fadeColor: 0x000000 },
+      new THREE.Vector2(initialCheckpoint.x, initialCheckpoint.y),
     )
-
     checkpointSystem.onRespawn(() => {
-      // Reset player state
-      player.respawn()
-      // Reset enemies
-      enemies.forEach(e => e.resetState())
-      // Reset companion
+      const checkpoint = checkpointSystem.getCheckpoint()
+      player.teleport(checkpoint.x, checkpoint.y)
+      enemies.forEach((enemy) => enemy.resetState())
       companion.respawn()
-      // Reset triggers
-      triggers.forEach(t => t.deactivate())
-      hideHint()
+      triggers.forEach((trigger) => trigger.deactivate())
+      hud.setHint(null)
     })
-
-    // Add fade overlay to scene
     const fadeOverlay = checkpointSystem.getOverlay()
-    if (fadeOverlay) {
-      scene.add(fadeOverlay)
-    }
+    if (fadeOverlay) scene.add(fadeOverlay)
 
-    // Create camera rig
     const cameraRig = new CameraRig()
     cameraRig.setBounds(loadResult.cameraBounds)
     cameraRig.snapTo(player.position.x, player.position.y, player.velocity.x)
-    renderer.onResize((size) => cameraRig.resize(size))
 
-    // Step 7.8 — Add atmospheric particle systems
-    const dustParticleSystem = createDustParticles()
-    if (dustParticleSystem) {
-      scene.add(dustParticleSystem)
-      scene.userData.dustParticleSystem = dustParticleSystem
+    const initialSize = {
+      width: Math.max(1, container!.clientWidth || window.innerWidth),
+      height: Math.max(1, container!.clientHeight || window.innerHeight),
     }
+    cameraRig.resize(initialSize)
 
+    const dustParticles = createDustParticles()
+    scene.add(dustParticles)
     const fireflyParticles = createFireflyParticles()
-    if (fireflyParticles) {
-      scene.add(fireflyParticles)
-      scene.userData.fireflyParticles = fireflyParticles
-    }
+    scene.add(fireflyParticles)
 
-    const input = new InputManager()
     const freeFly = new FreeFlyCamera(cameraRig.camera, renderer.canvas, input)
+    freeFly.onChange = (enabled) => debugPanel.setFreeFlyChecked(enabled)
 
-    const debugPanel = new DebugPanel({
-      onToggleColliders: (visible) => colliders.setVisible(visible),
-      onToggleFreeFly: (enabled) => { freeFly.setEnabled(enabled) }
-    })
+    // --- Post-processing ---
+    const composer = new EffectComposer(renderer.webgl)
+    composer.addPass(new RenderPass(scene, cameraRig.camera))
 
-    freeFly.onChange = (enabled) => {
-      debugPanel.setFreeFlyChecked(enabled)
-    }
-
-    input.onAction((event) => {
-      debugPanel.setLastInput(event.phase + ' · ' + event.action + ' · ' + event.source)
-      if (import.meta.env.DEV) console.info('[input] ' + event.action + ' (' + event.source + ')')
-      if (event.action === 'toggleDebug') {
-        debugPanel.toggle()
-      } else if (event.action === 'toggleFreeFly') {
-        freeFly.setEnabled(!freeFly.enabled)
-      } else if (event.action === 'crouch') {
-        // Crouch toggle is handled in the player update loop;
-        // we just record the input here for potential future use.
-      } else if (event.action === 'distractEnemies') {
-        // Distract all enemies via companion noise or thrown object
-        enemies.forEach(enemy => enemy.distract())
-      }
-    })
-
-    // Handle level completion / progression
-    setupLevelCompletion(triggers, loadResult.root.name || `level-${cappedIndex}`, cappedIndex, (nextIndex: number) => loadLevelByIndex(nextIndex))
-
-    // === Set up post-processing with the correct camera ===
-    const composer = new EffectComposer(renderer)
-
-    // Add render pass with the gameplay camera
-    const renderPass = new RenderPass(scene, cameraRig.camera)
-    composer.addPass(renderPass)
-
-    // Bloom pass - for glowing effects
-    const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.6,   // strength (reduced for painterly look)
-      0.6,   // radius
-      0.7    // threshold
-    )
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(initialSize.width, initialSize.height), 0.6, 0.6, 0.7)
     composer.addPass(bloomPass)
 
-    // SMAA anti-aliasing
-    const smaaPass = new SMAAPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
-      new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2)
-    )
+    const smaaPass = new SMAAPass()
     composer.addPass(smaaPass)
 
-    // Film pass - for subtle film grain and color grading
-    const filmPass = new FilmPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.0,   // exposure
-      0.1,   // knee
-      256,   // width
-      512,   // height
-      0.5,   // chromatic abberation (reduced)
-      0.0    // moisture
-    )
-    composer.addPass(filmPass)
+    composer.addPass(new FilmPass(0.12, false))
 
-    // Color grading pass - painterly color adjustments via ShaderPass
     const colorCorrectionPass = new ShaderPass({
       uniforms: {
         tDiffuse: { value: null },
@@ -591,13 +535,10 @@ const ShaderPass = ShaderPassModule.ShaderPass
     })
     composer.addPass(colorCorrectionPass)
 
-    // Vignette pass - subtle vignette for cinematic feel
     const vignettePass = new ShaderPass({
-      uniforms: {
-        uOpacity: { value: 0.85 },
-      },
+      uniforms: { uOpacity: { value: 0.85 } },
       vertexShader: `
-        varying vec3 vUv;
+        varying vec2 vUv;
         void main() {
           vUv = uv;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -605,7 +546,7 @@ const ShaderPass = ShaderPassModule.ShaderPass
       `,
       fragmentShader: `
         uniform float uOpacity;
-        varying vec3 vUv;
+        varying vec2 vUv;
         void main() {
           vec2 uv = vUv;
           float dist = length(uv - 0.5) * 2.0;
@@ -618,132 +559,456 @@ const ShaderPass = ShaderPassModule.ShaderPass
     })
     composer.addPass(vignettePass)
 
-    // Start the game loop
-    const loop = new GameLoop({
-      onFrame: () => { input.update() },
-      onFixedUpdate: (delta) => {
-        // Update checkpoint system (death detection + fade)
-        const playerPos = player.position
-        const checkpointResult = checkpointSystem.update(delta, playerPos)
+    // Size every pass (SMAA allocates its render targets in setSize).
+    composer.setSize(initialSize.width, initialSize.height)
 
-        // Animate flicker and time-of-day
-        flickerTimer += delta
-        timeOfDay = (timeOfDay + delta / 10.0) % 1.0 // cycle over level duration
-        applyTimeOfDay(scene, timeOfDay)
+    // --- Interactable cue / prompt ---
+    let interactableHelper: THREE.Box3Helper | null = null
+    let highlightedCollider: StaticCollider | null = null
+    let promptedCollider: StaticCollider | null = null
 
-        // Flicker ambient light intensity (stored in scene.userData)
-        const flickerLight = scene.userData.flickerLight as THREE.AmbientLight
-        if (flickerLight) {
-          flickerLight.intensity = 0.85 + Math.sin(flickerTimer * 3.0) * 0.3
+    function updateInteractablePrompt(): void {
+      const collider = player.getNearInteractableCollider({ colliders: loadResult.colliders })
+
+      if (collider !== highlightedCollider) {
+        if (interactableHelper) {
+          scene.remove(interactableHelper)
+          interactableHelper.geometry.dispose()
+          ;(interactableHelper.material as THREE.Material).dispose()
+          interactableHelper = null
         }
-
-        // Animate dust particles
-        const dustParticleSystem = scene.userData.dustParticleSystem
-        if (dustParticleSystem) {
-          const motes = dustParticleSystem.children
-          for (const mote of motes) {
-            if (mote.userData && mote.userData.velocity) {
-              mote.position.x += mote.userData.velocity.x
-              mote.position.y += mote.userData.velocity.y
-              // Slowly drift
-              mote.userData.velocity.x += (Math.random() - 0.5) * 0.0001
-              mote.userData.velocity.y += (Math.random() - 0.5) * 0.0001
-            }
-          }
+        highlightedCollider = collider
+        if (collider) {
+          interactableHelper = new THREE.Box3Helper(
+            new THREE.Box3(
+              new THREE.Vector3(collider.minX, collider.minY, -0.6),
+              new THREE.Vector3(collider.maxX, collider.maxY, 0.6),
+            ),
+            0x7dff8a,
+          )
+          interactableHelper.renderOrder = 998
+          interactableHelper.frustumCulled = false
+          scene.add(interactableHelper)
         }
+      }
 
-        // Animate fireflies
-        const fireflyParticles = scene.userData.fireflyParticles
-        if (fireflyParticles) {
-          const fireflies = fireflyParticles.children
-          for (const firefly of fireflies) {
-            if (firefly.userData) {
-              const fd = firefly.userData as {
-                baseY: number
-                amplitude: number
-                speed: number
-                rotation: number
-              }
-              // Bob up and down
-              firefly.position.y = fd.baseY + Math.sin(flickerTimer * fd.speed) * fd.amplitude
-              // Slow rotation
-              firefly.rotation.z += 0.005
-            }
-          }
-        }
+      if (collider !== promptedCollider) {
+        promptedCollider = collider
+        hud.setPrompt(collider ? '{interact} Interact' : null)
+      }
+    }
 
-        if (checkpointResult.respawn) {
-          // Player already respawned inside checkpointSystem.onRespawn
-        }
+    // --- Per-frame simulation ---
+    let flickerTimer = 0
+    let timeOfDay = TIME_OF_DAY_BY_LEVEL[index] ?? 0.5
+    applyTimeOfDay(scene, sun, timeOfDay)
 
-        // Update player physics
-        if (!freeFly.enabled) player.update(delta, { colliders: loadResult.colliders }, input)
+    function update(delta: number): void {
+      checkpointSystem.update(delta, player.position)
 
-        // Step 7.10 — Visual interactable cue: highlight the collider the player is near
-        updateInteractableHighlight(scene, loadResult.colliders, player)
+      flickerTimer += delta
+      timeOfDay = (timeOfDay + delta / 600) % 1
+      applyTimeOfDay(scene, sun, timeOfDay)
+      flickerLight.intensity = 0.85 + Math.sin(flickerTimer * 3) * 0.3
 
-        // Update playerColliderBox for debug view
-        const playerColliderBox = colliders.register('player', new THREE.Box3(), 0xffcf7a)
-        playerColliderBox.min.set(player.position.x - player.halfWidth, player.position.y - player.halfHeight, -0.4)
-        playerColliderBox.max.set(player.position.x + player.halfWidth, player.position.y + player.halfHeight, 0.4)
+      for (const mote of dustParticles.children) {
+        const velocity = mote.userData.velocity as THREE.Vector3 | undefined
+        if (!velocity) continue
+        mote.position.x += velocity.x
+        mote.position.y += velocity.y
+        velocity.x += (Math.random() - 0.5) * 0.0001
+        velocity.y += (Math.random() - 0.5) * 0.0001
+      }
+      for (const firefly of fireflyParticles.children) {
+        const data = firefly.userData as { baseY: number; amplitude: number; speed: number }
+        firefly.position.y = data.baseY + Math.sin(flickerTimer * data.speed) * data.amplitude
+        firefly.rotation.z += 0.005
+      }
 
-        // Update companion with player position
-        if (companion) {
-          companion.update(delta, input, player.position)
-        }
+      if (!freeFly.enabled) player.update(delta, { colliders: loadResult.colliders }, input)
 
-        // Update enemies
-        for (const enemy of enemies) {
-          enemy.update(delta, { colliders: loadResult.colliders }, playerPos, hidingSpotData)
-        }
+      updateInteractablePrompt()
 
-        // Check if any enemy has detected the player (caught)
-        const caught = enemies.some(enemy => enemy.getDetectionMeter() >= enemy.tuning.detectionThreshold)
-        if (caught) {
-          // Player was caught – respawn at last checkpoint (spawn point)
-          checkpointSystem.respawnPlayer()
-          // Reset all enemies' detection and state
-          enemies.forEach(e => e.resetState())
-          console.info('[game] Player caught! Respawned at checkpoint.')
-          audioManager.playPlayerCaught()
-        }
+      const playerBox = colliderView.register('player', new THREE.Box3(), 0xffcf7a)
+      playerBox.min.set(player.position.x - player.halfWidth, player.position.y - player.halfHeight, -0.4)
+      playerBox.max.set(player.position.x + player.halfWidth, player.position.y + player.halfHeight, 0.4)
 
-        // Handle trigger activation - check if player is near trigger areas
-        handleTriggers(playerPos, loadResult.triggers || [], triggers)
+      companion.update(delta, input, player.position)
+      for (const enemy of enemies) {
+        enemy.update(delta, { colliders: loadResult.colliders }, player.position, hidingSpotData)
+      }
 
-        freeFly.update(delta)
-      },
-      onRender: (_alpha, frameDelta) => {
-        if (!freeFly.enabled) { cameraRig.follow(player.position.x, player.position.y, player.velocity.x, frameDelta) }
+      const caught = enemies.some((enemy) => enemy.getDetectionMeter() >= enemy.tuning.detectionThreshold)
+      if (caught) {
+        checkpointSystem.respawnPlayer()
+        enemies.forEach((enemy) => enemy.resetState())
+        hud.showCaption('[Caught! Returning to checkpoint]')
+        audioManager.playPlayerCaught()
+      }
 
-        // Step 7.1 — Subtle camera parallax on the layered background elements
-        const levelRoot = scene.userData.levelRoot as THREE.Group | undefined
-        if (levelRoot) {
-          const camX = cameraRig.camera.position.x
-          const layerFactors: Array<[string, number]> = [
-            ['backdrop', 0.15],
-            ['midground-decor', 0.35],
-            ['foreground-decor', 0.6],
-          ]
-          for (const [name, factor] of layerFactors) {
-            const layerObject = levelRoot.getObjectByName(name)
-            if (layerObject) {
-              layerObject.position.x -= (player.position.x - camX) * factor
-            }
-          }
-        }
+      handleTriggers(player.position, loadResult.triggers || [], triggers)
+      freeFly.update(delta)
+    }
 
-        composer.render()
-        const { calls, triangles } = renderer.webgl.info.render
-        const crouchState = player.isCrouching ? 'crouching' : 'standing'
-        const companionState = companion ? 'active' : 'none'
-        const enemyStates = enemies.map(e => e.animationStateValue).join(', ')
-        debugPanel.setStats({ fps: loop.stats.fps, updatesPerSecond: loop.stats.updatesPerSecond, frameTimeMs: frameDelta * 1000, drawCalls: calls, triangles, playerState: describePlayer(player), crouchState, companionState, enemyStates })
-      },
-    })
-    loop.start()
+    function render(delta: number): void {
+      if (screen === 'playing' && !freeFly.enabled) {
+        cameraRig.follow(player.position.x, player.position.y, player.velocity.x, delta)
+      }
+
+      // Parallax: far layers track the camera less than near ones.
+      const camX = cameraRig.camera.position.x
+      const layerFactors: Array<[string, number]> = [
+        ['backdrop', 0.15],
+        ['midground-decor', 0.35],
+        ['foreground-decor', 0.6],
+      ]
+      for (const [name, factor] of layerFactors) {
+        const layerObject = loadResult.root.getObjectByName(name)
+        if (layerObject) layerObject.position.x = camX * (1 - factor)
+      }
+
+      composer.render()
+
+      const { calls, triangles } = renderer.webgl.info.render
+      debugPanel.setStats({
+        fps: loop.stats.fps,
+        updatesPerSecond: loop.stats.updatesPerSecond,
+        frameTimeMs: delta * 1000,
+        drawCalls: calls,
+        triangles,
+        playerState: describePlayer(player),
+        crouchState: player.isCrouching ? 'crouching' : 'standing',
+        companionState: 'active',
+        enemyStates: enemies.map((enemy) => enemy.animationStateValue).join(', '),
+      })
+    }
+
+    function dispose(): void {
+      freeFly.setEnabled(false)
+      freeFly.dispose()
+      for (const pass of composer.passes) {
+        const disposable = pass as { dispose?: () => void }
+        disposable.dispose?.()
+      }
+      composer.dispose()
+      disposeScene(scene)
+    }
+
+    return {
+      index,
+      scene,
+      player,
+      cameraRig,
+      composer,
+      bloomPass,
+      smaaPass,
+      freeFly,
+      checkpointSystem,
+      colliders: colliderView,
+      enemies,
+      update,
+      render,
+      dispose,
+    }
   }
 
-  // Start with the first level
-  await loadLevelByIndex(currentLevelIndex)
+  // --- Game flow ----------------------------------------------------------
+
+  function togglePause(): void {
+    if (transitioning || settingsOpen) return
+    if (screen === 'playing') {
+      screen = 'paused'
+      pauseMenu.show()
+      syncInput()
+    } else if (screen === 'paused') {
+      screen = 'playing'
+      pauseMenu.hide()
+      syncInput()
+    }
+  }
+
+  function openSettings(origin: 'main' | 'pause'): void {
+    settingsOrigin = origin
+    settingsOpen = true
+    if (origin === 'main') mainMenu.hide()
+    else pauseMenu.hide()
+    settingsMenu.show(settings)
+    syncInput()
+  }
+
+  function closeSettings(): void {
+    if (!settingsOpen) return
+    settingsOpen = false
+    settingsMenu.hide()
+    if (settingsOrigin === 'pause') {
+      if (screen === 'paused') pauseMenu.show()
+    } else if (screen === 'menu') {
+      mainMenu.show()
+    }
+    hud.refresh()
+    syncInput()
+  }
+
+  function quitToMenu(): void {
+    persistCurrentRun()
+    settingsOpen = false
+    settingsMenu.hide()
+    pauseMenu.hide()
+    screen = 'menu'
+    mainMenu.show()
+    syncInput()
+  }
+
+  async function beginLevel(index: number, options: SessionOptions & { showCard?: boolean } = {}): Promise<void> {
+    if (transitioning) return
+    transitioning = true
+    settingsOpen = false
+    settingsMenu.hide()
+    mainMenu.hide()
+    pauseMenu.hide()
+    chapterSelect.hide()
+    endScreen.hide()
+    hud.setHint(null)
+    hud.setPrompt(null)
+    syncInput()
+
+    await transition.fadeOut()
+    const loaded = await loadLevel(index, options)
+    if (loaded) {
+      if (options.showCard !== false) transition.showChapter(index, STORY_LEVELS[index].label)
+      screen = 'playing'
+    } else {
+      screen = 'menu'
+      mainMenu.show()
+    }
+    transitioning = false
+    syncInput()
+    await transition.fadeIn()
+  }
+
+  function onLevelComplete(index: number): void {
+    if (transitioning) return
+
+    progress = {
+      unlockedLevel: Math.max(progress.unlockedLevel, Math.min(index + 1, STORY_LEVELS.length - 1)),
+      completed: progress.completed || index >= STORY_LEVELS.length - 1,
+    }
+    saveProgress(progress)
+
+    if (index >= STORY_LEVELS.length - 1) {
+      void showEnding()
+    } else {
+      void beginLevel(index + 1, { showCard: true })
+    }
+  }
+
+  async function showEnding(): Promise<void> {
+    transitioning = true
+    syncInput()
+    await transition.fadeOut()
+    clearGame()
+    mainMenu.refresh()
+    screen = 'end'
+    endScreen.show()
+    transitioning = false
+    syncInput()
+    await transition.fadeIn()
+  }
+
+  function startNewGame(): void {
+    clearGame()
+    mainMenu.refresh()
+    void beginLevel(0, { showCard: true })
+  }
+
+  async function resumeGame(): Promise<void> {
+    const saved = loadGame()
+    if (!saved) {
+      await beginLevel(0, { showCard: true })
+      return
+    }
+    progress.unlockedLevel = Math.max(progress.unlockedLevel, Math.min(saved.levelIndex, STORY_LEVELS.length - 1))
+    saveProgress(progress)
+    await beginLevel(saved.levelIndex, {
+      playerPosition: { x: saved.playerX, y: saved.playerY },
+      checkpoint: saved.checkpointX !== null && saved.checkpointY !== null
+        ? { x: saved.checkpointX, y: saved.checkpointY }
+        : null,
+      showCard: true,
+    })
+  }
+
+  function openChapters(): void {
+    if (screen !== 'menu') return
+    mainMenu.hide()
+    screen = 'chapters'
+    chapterSelect.show()
+    syncInput()
+  }
+
+  function closeChapters(): void {
+    chapterSelect.hide()
+    screen = 'menu'
+    mainMenu.show()
+    syncInput()
+  }
+
+  // --- UI instances -------------------------------------------------------
+
+  const settingsMenu = new SettingsMenu({
+    audio: audioManager,
+    input,
+    onChange: (next) => {
+      settings = next
+      saveSettings(next)
+      applyAudioSettings(next)
+      applyQuality(next.quality)
+    },
+    onBindingsChange: (bindings) => {
+      saveBindings(bindings)
+      hud.refresh()
+    },
+    onClose: () => closeSettings(),
+  })
+
+  const mainMenu = new MainMenu({
+    canContinue: () => hasSave(),
+    onPlay: () => startNewGame(),
+    onContinue: () => { void resumeGame() },
+    onChapterSelect: () => openChapters(),
+    onOpenSettings: () => openSettings('main'),
+    onQuit: () => {
+      window.close()
+      window.setTimeout(() => {
+        mainMenu.setNotice('This tab could not close itself — you can close it now. Thanks for playing!')
+      }, 150)
+    },
+  })
+
+  const pauseMenu = new PauseMenu({
+    onResume: () => togglePause(),
+    onOpenSettings: () => openSettings('pause'),
+    onBackToMenu: () => quitToMenu(),
+  })
+
+  const chapterSelect = new ChapterSelect({
+    levels: STORY_LEVELS,
+    isUnlocked: (index) => index <= progress.unlockedLevel,
+    isCompleted: (index) => progress.completed || index < progress.unlockedLevel,
+    onSelect: (index) => {
+      chapterSelect.hide()
+      void beginLevel(index, { showCard: true })
+    },
+    onClose: () => closeChapters(),
+  })
+
+  const endScreen = new EndScreen({
+    onPlayAgain: () => {
+      endScreen.hide()
+      void beginLevel(0, { showCard: true })
+    },
+    onBackToMenu: () => {
+      endScreen.hide()
+      screen = 'menu'
+      mainMenu.show()
+      syncInput()
+    },
+  })
+
+  const debugPanel = new DebugPanel({
+    onToggleColliders: (visible) => session?.colliders.setVisible(visible),
+    onToggleFreeFly: (enabled) => session?.freeFly.setEnabled(enabled),
+  })
+  debugPanel.hide()
+
+  // Collider visibility is simpler through the session's debug view; keep the
+  // panel toggle wired to the live session.
+  debugPanel.setFreeFlyChecked(false)
+
+  // --- Loop and global listeners -----------------------------------------
+
+  let pauseHeld = false
+
+  const loop = new GameLoop({
+    onFrame: () => {
+      // Poll Start/Back before updating: the same press that pauses must not
+      // immediately resume in the same frame.
+      const pausePressed = input.pollMenuAction('pauseToggle')
+      input.update()
+      if (pausePressed && !pauseHeld && !settingsOpen && screen === 'paused') togglePause()
+      pauseHeld = pausePressed
+    },
+    onFixedUpdate: (delta) => {
+      if (screen === 'playing' && !settingsOpen) session?.update(delta)
+    },
+    onRender: (_alpha, frameDelta) => {
+      hud.setDevice(input.lastInputSource === 'gamepad' ? 'gamepad' : 'keyboard')
+      session?.render(frameDelta)
+    },
+  })
+
+  renderer.onResize((size) => {
+    session?.cameraRig.resize(size)
+    session?.composer.setSize(size.width, size.height)
+  })
+
+  input.onAction((event) => {
+    debugPanel.setLastInput(event.phase + ' · ' + event.action + ' · ' + event.source)
+    if (import.meta.env.DEV) console.info('[input] ' + event.action + ' (' + event.source + ')')
+
+    if (event.action === 'toggleDebug') {
+      debugPanel.toggle()
+    } else if (event.action === 'toggleFreeFly') {
+      session?.freeFly.setEnabled(!session.freeFly.enabled)
+    } else if (event.action === 'pauseToggle') {
+      togglePause()
+    } else if (event.action === 'distractEnemies') {
+      session?.enemies.forEach((enemy) => enemy.distract())
+    } else if (event.action === 'callCompanion') {
+      hud.showCaption('[Companion responds]')
+    }
+  })
+
+  // Pause-menu Escape / chapter-select Escape (gameplay Escape is handled by input).
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return
+    if (settingsOpen) {
+      closeSettings()
+      event.preventDefault()
+      return
+    }
+    if (screen === 'paused') {
+      togglePause()
+      event.preventDefault()
+    } else if (screen === 'chapters') {
+      closeChapters()
+      event.preventDefault()
+    }
+  })
+
+  // Keep the run safe when the player closes the tab or switches away.
+  const autosave = (): void => {
+    if (!transitioning && (screen === 'playing' || screen === 'paused')) persistCurrentRun()
+  }
+  window.addEventListener('beforeunload', autosave)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) autosave()
+  })
+  window.setInterval(autosave, 10000)
+
+  // --- Boot ---------------------------------------------------------------
+
+  syncInput()
+  showLoading('Preparing the world…', 0.05)
+  await nextFrame()
+  setLoadingProgress(0.35, 'Loading the first chapter…')
+  await nextFrame()
+  await loadLevel(0)
+  setLoadingProgress(1, 'Ready')
+  await nextFrame()
+  hideLoading()
+  screen = 'menu'
+  mainMenu.show()
+  syncInput()
+  loop.start()
 })()

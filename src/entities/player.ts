@@ -566,29 +566,27 @@ export class Player {
 
   // ---- interaction system ----------------------------------------
 
-  /** Find the interactable collider the player is currently near, if any. */
+  /** Find the nearest interactable collider near the player, if any. */
   getNearInteractableCollider(world: PhysicsWorld): StaticCollider | null {
-    const { position, halfWidth, halfHeight, facing } = this
+    const { position } = this
+    const interactRange = 1.1
+    let nearest: StaticCollider | null = null
+    let nearestDistance = Infinity
 
-    // Test positions: left, right, and forward
-    const testPositions: THREE.Vector2[] = [
-      new THREE.Vector2(position.x - halfWidth, position.y),
-      new THREE.Vector2(position.x + halfWidth, position.y),
-      new THREE.Vector2(position.x + halfWidth * facing, position.y),
-    ]
+    for (const collider of world.colliders) {
+      // Floors whose top is at (or below) the player's feet are ground.
+      if (collider.maxY <= position.y + 0.15) continue
 
-    for (const testPos of testPositions) {
-      // Check if any platform collider is near this position
-      for (const collider of world.colliders) {
-        const withinX = testPos.x >= collider.minX - 1 && testPos.x <= collider.maxX + 1
-        const withinY = testPos.y >= collider.minY - halfHeight - 1 && testPos.y <= collider.maxY + halfHeight + 1
-        if (withinX && withinY) {
-          // Player is near an interactable platform
-          return collider
-        }
-      }
+      const closestX = THREE.MathUtils.clamp(position.x, collider.minX, collider.maxX)
+      const closestY = THREE.MathUtils.clamp(position.y, collider.minY, collider.maxY)
+      const distance = Math.hypot(position.x - closestX, position.y - closestY)
+      if (distance > interactRange || distance >= nearestDistance) continue
+
+      nearest = collider
+      nearestDistance = distance
     }
-    return null
+
+    return nearest
   }
 
   /** Check for interactables near the player and handle input. */
@@ -695,6 +693,25 @@ export class Player {
   }
 
   // ---- respawn ---------------------------------------------------
+
+  /**
+   * Step 9.4 — Teleport to an authored position (used by save/load continue).
+   * Resets transient state and syncs the visual mesh.
+   */
+  teleport(x: number, y: number): void {
+    this.position.set(x, y)
+    this.velocity.set(0, 0)
+    this.grounded = false
+    this.ledgeGrabTimer = 0
+    this.jumpBufferTimer = 0
+    this.jumpHeld = false
+    this.facing = 1
+    this.crouching = false
+    this.isPushing = false
+    this.pushableEntity = null
+    this.setAnimationState(PlayerAnimationState.Idle)
+    this.syncMesh(0)
+  }
 
   respawn(): void {
     this.position.copy(this.spawn)

@@ -88,6 +88,8 @@ export interface LevelData {
   }>
   /** Optional enemy data. */
   enemies: EnemyLevelData[]
+  /** Optional area triggers (hints, level exits, scripted moments). */
+  triggers?: TriggerConfig[]
 }
 
 /** Result from loading a level, before assets are fully resolved. */
@@ -213,6 +215,29 @@ export function createLevelDataFromJSON(
     }
   }
 
+  // Validate triggers
+  const rawTriggers = obj.triggers as TriggerConfig[] | undefined
+  const triggers: TriggerConfig[] = []
+  if (Array.isArray(rawTriggers)) {
+    for (const t of rawTriggers) {
+      if (
+        typeof t === 'object' && t !== null &&
+        typeof t.id === 'string' &&
+        typeof t.position === 'object' && t.position !== null &&
+        typeof t.size === 'object' && t.size !== null
+      ) {
+        triggers.push({
+          id: t.id,
+          type: typeof t.type === 'string' ? t.type : 'area',
+          position: { x: t.position.x ?? 0, y: t.position.y ?? 0 },
+          size: { width: t.size.width ?? 1, height: t.size.height ?? 1 },
+          onEnter: typeof t.onEnter === 'string' ? t.onEnter : undefined,
+          onExit: typeof t.onExit === 'string' ? t.onExit : undefined,
+        })
+      }
+    }
+  }
+
   return {
     id: typeof obj.id === 'string' ? obj.id : 'unknown',
     name: typeof obj.name === 'string' ? obj.name : 'Unnamed Level',
@@ -225,6 +250,7 @@ export function createLevelDataFromJSON(
       playerHalfHeight: number
     }>,
     enemies,
+    triggers,
   }
 }
 

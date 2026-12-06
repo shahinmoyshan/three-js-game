@@ -123,6 +123,11 @@ export class AudioManager {
     return this.muted ? 0 : this.masterVolume
   }
 
+  /** Stored master volume, ignoring mute (used by the settings sliders). */
+  getMasterVolumeSetting(): number {
+    return this.masterVolume
+  }
+
   getMusicVolume(): number {
     return this.musicVolume
   }

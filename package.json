@@ -1,0 +1,25 @@
+{
+  "name": "lana-3js",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A small, cinematic 2.5D puzzle-platformer built with three.js.",
+  "type": "module",
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "assets:placeholders": "node scripts/generate-placeholder-assets.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}

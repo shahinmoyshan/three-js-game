@@ -104,29 +104,34 @@ deployed anywhere that serves files.
 ## Project Structure
 
 The codebase is organized by responsibility rather than by scene, so gameplay logic stays
-testable and the renderer stays swappable. This is the target layout; the directories are
-created when the project is bootstrapped in Step 0.
+testable and the renderer stays swappable. The project is bootstrapped with this layout;
+folders reserved for later steps carry a `.gitkeep` until their first module lands.
 
 ```
 lana-3js/
 ├── index.html               # Vite entry document
+├── vite.config.ts           # relative base path for itch.io/Netlify hosting
 ├── public/                  # static files served as-is by Vite
 │   ├── models/              # Blender-exported .glb characters, props, kit pieces
 │   ├── textures/            # painterly textures, foliage cards, UI art
 │   └── audio/               # music, ambience, and sound effects
+├── scripts/
+│   └── generate-placeholder-assets.mjs  # regenerates the Step 0 grey-box fixtures
 ├── src/
 │   ├── core/                # runtime plumbing, no game rules
 │   │   ├── loop.ts          # fixed-timestep game loop
 │   │   ├── renderer.ts      # WebGL renderer, resize, pixel ratio
-│   │   ├── camera.ts        # angled 2.5D camera rig
+│   │   ├── camera.ts        # angled 2.5D camera rig and free-fly debug camera
 │   │   ├── input.ts         # keyboard/gamepad action mapping
 │   │   ├── assets.ts        # GLTF/texture/audio loader with progress
-│   │   └── audio.ts         # Howler wrapper and volume groups
+│   │   └── debug-draw.ts    # collider visualization
 │   ├── entities/            # player, companion, enemies, interactables
 │   ├── systems/             # physics, triggers/puzzles, AI, checkpoints, save/load
 │   ├── levels/              # level JSON files and the level loader
 │   ├── ui/                  # HUD, menus, dialogue
+│   │   └── debug-panel.ts   # FPS/draw-call stats and debug toggles
 │   ├── shaders/             # custom GLSL (toon, grass sway, fog, post-processing)
+│   ├── styles.css           # page, loading overlay, and debug panel styles
 │   └── main.ts              # entry point: boots core, registers systems, loads a level
 ├── docs/                    # design and planning documents
 └── README.md
@@ -156,3 +161,59 @@ lana-3js/
 - Constants use `SCREAMING_SNAKE_CASE`.
 - Each module has one clear responsibility and one primary export; shared types live beside
   the system that owns them.
+
+---
+
+## Getting Started
+
+### Requirements
+
+- [Node.js](https://nodejs.org/) 20.19 or newer (Vite 8 requires it) and npm.
+
+### Commands
+
+```bash
+npm install                   # install dependencies
+npm run dev                   # dev server with HMR
+npm run build                 # typecheck, then build the static site into dist/
+npm run preview               # serve the production build locally
+npm run typecheck             # TypeScript only, no build
+npm run assets:placeholders   # regenerate the Step 0 grey-box fixtures
+```
+
+The build uses relative asset paths, so the contents of `dist/` can be uploaded to
+itch.io or Netlify as-is.
+
+### Current build
+
+Step 0 renders a bobbing, rotating grey cube on a checkerboard floor to prove the
+renderer, fixed-timestep loop, asset pipeline, input manager, and debug panel are wired
+up. The level pipeline in Step 2 will replace this scaffold with authored content.
+
+### Controls
+
+| Action | Keyboard | Gamepad |
+| --- | --- | --- |
+| Move | `A` / `D` or `←` / `→` | Left stick or D-pad |
+| Move up / down | `W` / `S` or `↑` / `↓` | Left stick or D-pad |
+| Jump | `Space` | A |
+| Interact | `E` | X |
+| Call companion | `C` | Y |
+| Sprint | `Shift` | RT |
+| Toggle debug panel | `F3` | — |
+| Toggle free-fly camera | `F4` | — |
+
+Free-fly uses the same movement actions plus `Q`/`E` to descend/ascend, `Shift` to boost,
+and click-drag to look (pointer lock is requested on drag where the browser allows it).
+`Esc` releases pointer lock and restores the gameplay camera; `F4` or the debug-panel
+checkbox toggles free-fly. This is a debugging tool only.
+
+Bindings are semantic actions defined in `src/core/input.ts`; `InputManager.setBindings()`
+can remap them later without touching gameplay code.
+
+### Placeholder assets
+
+`public/models/test-cube.glb`, `public/textures/test-checker.png`, and
+`public/audio/test-blip.wav` are generated fixtures, not final art. They exist to exercise
+the GLTF, texture, and audio paths of the asset loader, and should be removed once real
+assets arrive.

@@ -60,7 +60,7 @@ A small, cinematic side-scrolling puzzle-platformer built with three.js. The pla
 
 ---
 
-## Step 0: Project Foundation
+## Step 0: Project Foundation ✅
 
 **Goal:** a running three.js app with a stable game loop and the tools needed to debug everything that follows.
 

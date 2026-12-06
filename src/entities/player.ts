@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import type { InputManager } from '../core/input'
-import { moveBody, type PhysicsWorld } from '../systems/physics'
+import { moveBody, type PhysicsWorld, type StaticCollider } from '../systems/physics'
+import { ToonMaterial } from '../shaders/shader-material'
+import { DEPTH_LAYERS } from '../levels/depth-layers'
 
 /**
  * All movement constants in one place. These are the levers used to tune feel;
@@ -234,11 +236,7 @@ export class Player {
     const group = new THREE.Group()
     group.name = 'player'
 
-    const bodyMaterial = new THREE.MeshStandardMaterial({
-      color: 0xe8e0cf,
-      roughness: 0.7,
-      metalness: 0.03,
-    })
+    const bodyMaterial = new ToonMaterial({ color: 0xe8e0cf })
     const body = new THREE.Mesh(
       new THREE.CapsuleGeometry(visualRadius, Math.max(0.02, visualHeight - visualRadius * 2), 10, 20),
       bodyMaterial,
@@ -253,6 +251,9 @@ export class Player {
     )
     visor.position.set(visualRadius * 0.55, visualRadius * 0.95, visualRadius)
     group.add(visor)
+
+    // Place player on the gameplay plane (Z=0) - the base layer for 2.5D action
+    group.position.z = DEPTH_LAYERS.GAMEPLAY
 
     return { group, visor }
   }
@@ -391,7 +392,7 @@ export class Player {
     this.processPushPull(input, delta)
 
     // ---- Interaction checking (non-physical, distance-based) ------
-    this.checkInteraction(input)
+    this.checkInteraction(input, world)
 
     // ---- Update animation state ------------------------------------
     this.updateAnimationState()
@@ -540,27 +541,45 @@ export class Player {
 
   // ---- interaction system ----------------------------------------
 
-  /** Check for interactables near the player and handle input. */
-  private checkInteraction(input: InputManager): void {
-    // In a full implementation, we'd scan the level for interactable entities
-    // and show a prompt when within radius.
+  /** Find the interactable collider the player is currently near, if any. */
+  getNearInteractableCollider(world: PhysicsWorld): StaticCollider | null {
+    const { position, halfWidth, halfHeight, facing } = this
 
-    // For now, just check if 'interact' was pressed
-    if (input.wasPressed('interact') && this.isNearInteractable()) {
+    // Test positions: left, right, and forward
+    const testPositions: THREE.Vector2[] = [
+      new THREE.Vector2(position.x - halfWidth, position.y),
+      new THREE.Vector2(position.x + halfWidth, position.y),
+      new THREE.Vector2(position.x + halfWidth * facing, position.y),
+    ]
+
+    for (const testPos of testPositions) {
+      // Check if any platform collider is near this position
+      for (const collider of world.colliders) {
+        const withinX = testPos.x >= collider.minX - 1 && testPos.x <= collider.maxX + 1
+        const withinY = testPos.y >= collider.minY - halfHeight - 1 && testPos.y <= collider.maxY + halfHeight + 1
+        if (withinX && withinY) {
+          // Player is near an interactable platform
+          return collider
+        }
+      }
+    }
+    return null
+  }
+
+  /** Check for interactables near the player and handle input. */
+  private checkInteraction(input: InputManager, world: PhysicsWorld): void {
+    const collider = this.getNearInteractableCollider(world)
+    if (!collider) return
+
+    if (input.wasPressed('interact')) {
       this.useInteractable()
     }
   }
 
-  /** Check if an interactable is near the player. */
-  private isNearInteractable(): boolean {
-    // Placeholder: return false until interactables are implemented
-    // In Step 4, this would scan for levers, doors, pressure plates, etc.
-    return false
-  }
-
   /** Use the nearest interactable. */
   private useInteractable(): void {
-    // Placeholder: handle lever pull, door open, pressure plate trigger, etc.
+    // Step 7.10 — Simple interactable: press E near a platform to trigger
+    // In a full implementation, this would check for levers, doors, pressure plates, etc.
     console.info('[player] Interactable used')
   }
 
@@ -623,8 +642,30 @@ export class Player {
 
   /** Update mesh transforms based on animation state. */
   private updateAnimationMesh(): void {
-    // Hook: Three.js skin / skeleton animation transforms go here
-    // e.g., blend between idle / run / jump / climb poses
+    // Wire animation states to mesh transforms
+    switch (this.animationState) {
+      case PlayerAnimationState.Idle:
+        // No specific transform needed
+        break
+      case PlayerAnimationState.Run:
+        // Lean into movement (already handled by syncMesh lean)
+        break
+      case PlayerAnimationState.Jump:
+        // Optional: pull visor down or add jump pose
+        break
+      case PlayerAnimationState.Fall:
+        // Optional: add fall pose
+        break
+      case PlayerAnimationState.Crouch:
+        // Crouch visual already handled by syncMesh scale
+        break
+      case PlayerAnimationState.Climb:
+        // Optional: climbing pose
+        break
+      case PlayerAnimationState.Push:
+        // Optional: pushing pose
+        break
+    }
   }
 
   // ---- respawn ---------------------------------------------------

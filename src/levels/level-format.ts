@@ -4,9 +4,14 @@
  * Describes a level as platforms (AABBs), spawn/death points, camera bounds,
  * and optional per-player tuning. Content creators author JSON files that this
  * loader turns into Three.js meshes, colliders, and gameplay parameters.
+ *
+ * Step 7.x — Art: this format now supports depth layer names and optional
+ * GLB paths for prettier visual meshes.
  */
 
 import * as THREE from 'three'
+import { ToonMaterial } from '../shaders/shader-material'
+import { getZForLayer, normalizeDepthLayer } from './depth-layers'
 
 /** Trigger configuration parsed from level JSON. */
 export interface TriggerConfig {
@@ -66,6 +71,9 @@ export interface LevelData {
     color?: number
     /** Optional name for debugging. */
     name?: string
+    /** Optional depth layer key. Platforms are rendered on the gameplay layer by default.
+     *  Other valid values: "background", "midground", "foreground" */
+    depthLayer?: string
   }>
   /** Player spawn point. */
   spawn: { x: number; y: number }
@@ -138,6 +146,9 @@ export function createLevelDataFromJSON(
     minY: number
     maxX: number
     maxY: number
+    color?: number
+    name?: string
+    depthLayer?: string
   }> = []
 
   if (Array.isArray(obj.platforms)) {
@@ -153,6 +164,9 @@ export function createLevelDataFromJSON(
           minY: (p as Record<string, unknown>).minY as number,
           maxX: (p as Record<string, unknown>).maxX as number,
           maxY: (p as Record<string, unknown>).maxY as number,
+          color: (p as Record<string, unknown>).color as number | undefined,
+          name: (p as Record<string, unknown>).name as string | undefined,
+          depthLayer: (p as Record<string, unknown>).depthLayer as string | undefined,
         })
       }
     }
@@ -220,8 +234,11 @@ export function createLevelDataFromJSON(
  * The level JSON describes gameplay geometry as simple AABBs. This function
  * creates Three.js BoxMesh instances for visual representation and StaticCollider
  * objects for physics interaction. An optional GLB path can be provided for
- * prettier visual meshes, but the default uses colored boxes.
+ * prettier visual meshes, but the default uses colored boxes with toon shading.
+ *
+ * Step 7.x — Art: supports depth layer assignment and ToonMaterial for painterly look.
  */
+
 export function loadLevelFromJSON(
   data: LevelData,
   _paths?: { glb?: string; collisionJson?: string }
@@ -246,12 +263,13 @@ export function loadLevelFromJSON(
     })
 
     // Create visual mesh material
-    const color = platform.color !== undefined ? platform.color : 0x55757d
-    const material = new THREE.MeshStandardMaterial({
-      color: color,
-      roughness: 0.9,
-      metalness: 0.02,
-    })
+    // Step 7.x — Use ToonMaterial for painterly look, or fall back to MeshStandardMaterial
+    let material: THREE.Material
+    if (platform.color !== undefined) {
+      material = new ToonMaterial({ color: platform.color })
+    } else {
+      material = new ToonMaterial({ color: 0x55757d })
+    }
 
     // Create visual box geometry
     const geometry = new THREE.BoxGeometry(width, height, 1.8)
@@ -260,11 +278,19 @@ export function loadLevelFromJSON(
     mesh.castShadow = true
     mesh.receiveShadow = true
 
-    // Position the mesh at the center of its bounds, on the gameplay plane
+    // Step 7.x — Position mesh on its authored depth layer
+    const depthLayer = normalizeDepthLayer(platform.depthLayer)
+    const z = getZForLayer(depthLayer)
+
+    // Optional: also set the mesh's depth layer key for artist workflow
+    // (the camera rig doesn't auto-sort, but artists can use this for manual sorting)
+    ;(mesh as any).__depthLayer = depthLayer
+
+    // Position the mesh at the center of its bounds, on the authored depth layer
     mesh.position.set(
       platform.minX + width / 2,
       platform.minY + height / 2,
-      0 // gameplay plane Z
+      z
     )
 
     root.add(mesh)

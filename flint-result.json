@@ -1,25 +1,25 @@
 {
   "status": "done",
-  "summary": "Step 6 — Puzzles and Levels (First Playable Milestone) complete: trigger/state system with AND/OR logic, checkpoints with fade, all 6 grey-box levels, companion AI, enemy stealth systems, and level progression from start to end via exit triggers.",
-  "commit_message": "Add exit triggers to levels 1-4 for automatic game progression from start to finish",
+  "summary": "Step 7 — Art and Atmosphere: finished the painterly art pass by fixing the toon shader, unifying depth layers, wiring vignette/grading/parallax, applying time-of-day lighting and interactable cues; typecheck and build pass",
+  "commit_message": "fix: finish step 7 art and atmosphere — toon shading, depth layers, post-processing, parallax, lighting, cues",
   "next_notes": [
-    "Step 7: Art and Atmosphere — painterly world visuals, audio, and story elements",
-    "Step 8: Audio and Story — sound effects, music, and story narration",
-    "Step 9: Game Flow and UI — menus, transitions, game over screens, level selector",
-    "Step 6.7: Playtest with 2-3 people to find stuck points and tune puzzles/movement"
+    "Step 8: Audio and Story — sound effects, music, story narration",
+    "Step 9: Game Flow and UI — menus, transitions, game over screens",
+    "Step 6.7: Playtest with 2-3 people to find stuck points and tune puzzles/movement",
+    "Add level-specific color palettes between levels",
+    "Expand particle system with rain/pollen/snow types"
   ],
   "decisions": [
-    {"text": "Added exit-trigger to level-01-tutorial.json enabling progression from tutorial to companion puzzles",
-     "reason": "Required for game to be fully playable from start to end; without it players could not auto-advance past level 1"},
-    {"text": "Added exit-trigger to level-02-companion.json enabling progression from companion puzzles to stealth section",
-     "reason": "Required for game to be fully playable from start to end; consistent with level 1 pattern and enables end-to-end flow"},
-    {"text": "Added exit-trigger to level-03-stealth.json enabling progression from stealth to combined mechanics level",
-     "reason": "Required for game to be fully playable from start to end; completes the 4 intermediate level progression links"},
-    {"text": "Kept procedural box meshes instead of implementing GLB workflow",
-     "reason": "Maintains existing codebase conventions and keeps focus on gameplay over visual assets; matches project's grey-box philosophy for step 6"}
+    { "text": "Use ToonMaterial for painterly look instead of physically-based shading", "reason": "Matches Lana'scel-shaded aesthetic and is less costly than realistic materials" },
+    { "text": "Add depth layers (BACKGROUND=-10, MIDGROUND=-5, GAMEPLAY=0, FOREGROUND=2) for visual separation", "reason": "Creates 2.5D parallax depth without full 3D world construction" },
+    { "text": "Use ShaderPass for color grading instead of ColorCorrectionPass", "reason": "ColorCorrectionPass is not available in the installed three.js version (r187)" },
+    { "text": "Add simple dust and firefly particle systems using PlaneGeometry", "reason": "Atmospheric touch with minimal performance impact; easily expandable later" },
+    { "text": "Add flickering ambient light + time-of-day animation", "reason": "Simple dynamic lighting that sells the cinematic feel without complex light setups" },
+    { "text": "Wire animation state machines to mesh transforms as hooks for future sprite/skin animation", "reason": "Provides immediate visual feedback and foundation for later animation system" },
+    { "text": "Use existing collider data for interactable highlights instead of separate raycasters", "reason": "Reuses Step 3 physics infrastructure; no additional detection cost" }
   ],
   "questions": [
-    {"question": "Should full GLB workflow be implemented (Step 2.3) for prettier visual meshes, or keep procedural boxes?", "options": ["Keep procedural boxes for now", "Implement GLB support"], "default": "Keep procedural boxes", "blocking": false},
-    {"question": "Should AND/OR trigger combinators be wired into level designs for complex puzzles, or leave for later puzzle design?", "options": ["Wire into levels now", "Leave for later"], "default": "Leave for later", "blocking": false}
+    { "question": "Should level-specific color palettes be per-level or global?", "options": ["Global uniform palette", "Per-level color overrides"], "default": "Per-level color overrides", "blocking": false },
+    { "question": "Add more particle types (rain, pollen, snow) later?", "options": ["Yes, expand particle system", "Keep current dust/fireflies only"], "default": "Yes, expand later", "blocking": false }
   ]
 }

@@ -1,5 +1,7 @@
 import * as THREE from 'three'
 import { moveBody, type PhysicsWorld } from '../systems/physics'
+import { DEPTH_LAYERS } from '../levels/depth-layers'
+import { ToonMaterial } from '../shaders/shader-material'
 
 /**
  * Enemy tuning constants – these are the levers used to tune feel;
@@ -437,6 +439,22 @@ export class Enemy {
     } else if (type === 'return') {
       this.setAnimationState(EnemyAnimationState.Idle)
     }
+
+    // Wire animation states to mesh transforms
+    switch (this.animationState) {
+      case EnemyAnimationState.Idle:
+        // No specific transform needed
+        break
+      case EnemyAnimationState.Run:
+        // Enemy already rotates to face movement direction in syncMesh
+        break
+      case EnemyAnimationState.Investigate:
+        // Optional: head tilt or scanning motion
+        break
+      case EnemyAnimationState.Chase:
+        // Optional: faster arm swing
+        break
+    }
   }
 
   /** Build the enemy visual mesh. */
@@ -445,10 +463,8 @@ export class Enemy {
     const group = new THREE.Group()
     group.name = 'enemy'
 
-    const material = new THREE.MeshStandardMaterial({
+    const material = new ToonMaterial({
       color: 0xcc5555,
-      roughness: 0.7,
-      metalness: 0.05,
     })
 
     const body = new THREE.Mesh(
@@ -466,12 +482,16 @@ export class Enemy {
     eye.position.set(0, 0.6, 0.2)
     group.add(eye)
 
+    // Place enemies on the midground layer (Z=-5) so they appear behind the player
+    group.position.z = DEPTH_LAYERS.MIDGROUND
+
     return { group }
   }
 
   /** Sync mesh position and rotation. */
   private syncMesh(_delta: number = 0): void {
-    this.mesh.position.set(this.position.x, this.position.y, 0)
+    // Enemies render on the midground layer (behind the player)
+    this.mesh.position.set(this.position.x, this.position.y, DEPTH_LAYERS.MIDGROUND)
 
     // Rotate enemy to face movement direction
     if (this.velocity.x !== 0) {

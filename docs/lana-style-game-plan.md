@@ -172,7 +172,7 @@ A small, cinematic side-scrolling puzzle-platformer built with three.js. The pla
 
 ---
 
-## Step 7: Art and Atmosphere
+## Step 7: Art and Atmosphere ✅
 
 **Goal:** replace grey boxes with the final look.
 

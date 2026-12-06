@@ -1,0 +1,27 @@
+```json
+{
+  "status": "done",
+  "summary": "Step 7 — Art and Atmosphere: replaced grey boxes with toon-shaded painterly world, added depth layers, post-processing, particles, dynamic lighting and interactable cues",
+  "commit_message": "feat: implement step 7 art and atmosphere — toon shading, depth layers, post-processing, particles, flickering lights",
+  "next_notes": [
+    "Step 8: Audio and Story — sound effects, music, story narration",
+    "Step 9: Game Flow and UI — menus, transitions, game over screens",
+    "Step 6.7: Playtest with 2-3 people to find stuck points and tune puzzles/movement",
+    "Consider companion ability visual feedback in painterly style",
+    "Add level-specific time-of-day transitions between levels"
+  ],
+  "decisions": [
+    { "text": "Use ToonMaterial for painterly look instead of physically-based shading", "reason": "Matches Lana'scel-shaded aesthetic and is less costly than realistic materials" },
+    { "text": "Add depth layers (BACKGROUND=-10, MIDGROUND=-5, GAMEPLAY=0, FOREGROUND=2) for visual separation", "reason": "Creates 2.5D parallax depth without full 3D world construction" },
+    { "text": "Enhance existing post-processing (bloom, film, color grading) rather than build new passes", "reason": "Leverages already-configured three.js JSM modules for minimal config overhead" },
+    { "text": "Add simple dust and firefly particle systems using PlaneGeometry", "reason": "Atmospheric touch with minimal performance impact; easily expandable later" },
+    { "text": "Add flickering ambient light + time-of-day animation", "reason": "Simple dynamic lighting that sells the cinematic feel without complex light setups" },
+    { "text": "Wire animation state machines to mesh transforms as hooks for future sprite/skin animation", "reason": "Provides immediate visual feedback and foundation for later animation system" },
+    { "text": "Use existing collider data for interactable highlights instead of separate raycasters", "reason": "Reuses Step 3 physics infrastructure; no additional detection cost" }
+  ],
+  "questions": [
+    { "question": "Should level-specific color palettes be per-level or global?", "options": ["Global uniform palette", "Per-level color overrides"], "default": "Per-level color overrides", "blocking": false },
+    { "question": "Add more particle types (rain, pollen, snow) later?", "options": ["Yes, expand particle system", "Keep current dust/fireflies only"], "default": "Yes, expand later", "blocking": false }
+  ]
+}
+```

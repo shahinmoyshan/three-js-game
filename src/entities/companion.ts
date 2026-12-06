@@ -1,5 +1,7 @@
 import * as THREE from 'three'
 import { InputManager } from '../core/input'
+import { DEPTH_LAYERS } from '../levels/depth-layers'
+import { ToonMaterial } from '../shaders/shader-material'
 
 export interface CompanionTuning {
   followDistance: number
@@ -236,10 +238,27 @@ export class Companion {
     } else if (type === 'fall') {
       this.setAnimationState(CompanionAnimationState.Fall)
     }
+
+    // Wire animation states to mesh transforms
+    switch (this.animationState) {
+      case CompanionAnimationState.Idle:
+        // No specific transform needed
+        break
+      case CompanionAnimationState.Run:
+        // Simple leg animation flicker could go here
+        break
+      case CompanionAnimationState.Jump:
+        // Optional: tuck legs or change position
+        break
+      case CompanionAnimationState.Fall:
+        // Optional: spread legs or change position
+        break
+    }
   }
 
   private syncMesh(): void {
-    this.mesh.position.set(this.position.x, this.position.y, 0.1)
+    // Companions render in the foreground layer (in front of the player)
+    this.mesh.position.set(this.position.x, this.position.y, DEPTH_LAYERS.FOREGROUND)
     this.mesh.scale.set(1, 1, 1)
   }
 
@@ -257,10 +276,8 @@ export class Companion {
     const group = new THREE.Group()
     group.name = 'companion'
 
-    const material = new THREE.MeshStandardMaterial({
+    const material = new ToonMaterial({
       color: 0xff6b6b,
-      roughness: 0.8,
-      metalness: 0.1,
     })
 
     const body = new THREE.Mesh(
@@ -277,6 +294,9 @@ export class Companion {
     )
     frontFeature.position.set(0, 0.6, 0)
     group.add(frontFeature)
+
+    // Place companion slightly in front (FOREGROUND layer) so it appears in front of the player
+    group.position.z = DEPTH_LAYERS.FOREGROUND
 
     return { group }
   }

@@ -9,6 +9,8 @@
 import * as THREE from 'three'
 import type { LevelData } from './level-format'
 import { createLevelDataFromJSON } from './level-format'
+import { ToonMaterial } from '../shaders/shader-material'
+import { DEPTH_LAYERS, getZForLayer, normalizeDepthLayer } from '../levels/depth-layers'
 
 /** Result from loading a level, before assets are fully resolved. */
 export interface LevelLoadResult {
@@ -120,13 +122,9 @@ export function loadLevelFromJSON(data: LevelData & { triggers?: Array<any> }): 
       maxY: platform.maxY,
     })
 
-    // Create visual mesh material
+    // Step 7.x — Use ToonMaterial for painterly look
     const color = platform.color !== undefined ? platform.color : 0x55757d
-    const material = new THREE.MeshStandardMaterial({
-      color: color,
-      roughness: 0.9,
-      metalness: 0.02,
-    })
+    const material = new ToonMaterial({ color, side: THREE.FrontSide, transparent: false })
 
     // Create visual box geometry
     const geometry = new THREE.BoxGeometry(width, height, 1.8)
@@ -135,16 +133,23 @@ export function loadLevelFromJSON(data: LevelData & { triggers?: Array<any> }): 
     mesh.castShadow = true
     mesh.receiveShadow = true
 
-    // Position the mesh at the center of its bounds, on the gameplay plane
+    // Step 7.x — Position mesh on its authored depth layer
+    const depthLayer = normalizeDepthLayer(platform.depthLayer)
+    const z = getZForLayer(depthLayer)
+
+    // Position the mesh at the center of its bounds, on the authored depth layer
     mesh.position.set(
       platform.minX + width / 2,
       platform.minY + height / 2,
-      0 // gameplay plane Z
+      z
     )
 
     root.add(mesh)
     meshes.push(mesh)
   }
+
+  // Step 7.1 — Add decorative layered world elements (foreground/midground/background planes)
+  addDecorativeLayers(root, data)
 
   // Parse triggers from level data if present
   const parsedTriggers: Array<{
@@ -183,9 +188,69 @@ export function loadLevelFromJSON(data: LevelData & { triggers?: Array<any> }): 
 }
 
 /**
- * Step 2.2 — Level loader that reads JSON and creates meshes + colliders.
- * An optional GLB path can be provided for prettier visual meshes.
+ * Step 7.1 — Add decorative layered world elements.
+ * Creates foreground, midground, and background planes for parallax effect.
  */
+function addDecorativeLayers(root: THREE.Group, data: LevelData): void {
+  const { cameraBounds } = data
+
+  // BACKGROUND layer: distant sky/h horizon plane at Z = -10
+  const backdrop = new THREE.Mesh(
+    new THREE.PlaneGeometry(cameraBounds.maxX - cameraBounds.minX + 20, 30),
+    new ToonMaterial({ color: 0x2c5aa0 })
+  )
+  backdrop.position.set(cameraBounds.minX + (cameraBounds.maxX - cameraBounds.minX) / 2, 15, DEPTH_LAYERS.BACKGROUND)
+  backdrop.rotation.x = -Math.PI / 2 // horizontal plane
+  backdrop.name = 'backdrop'
+  root.add(backdrop)
+
+  // MIDGROUND layer: distant platforms/decorations at Z = -5
+  const midgroundGroup = new THREE.Group()
+  midgroundGroup.position.z = DEPTH_LAYERS.MIDGROUND
+  midgroundGroup.name = 'midground-decor'
+
+  // Add some distant column-like elements
+  for (let i = 0; i < 3; i++) {
+    const depth = 2 + Math.random() * 2
+    const height = 3 + Math.random() * 4
+    const geometry = new THREE.BoxGeometry(1, height, depth)
+    const material = new ToonMaterial({ color: 0x3a7ca5 })
+    const column = new THREE.Mesh(geometry, material)
+    column.position.set(
+      cameraBounds.minX + 20 + i * 25,
+      height / 2,
+      DEPTH_LAYERS.MIDGROUND
+    )
+    column.castShadow = true
+    column.receiveShadow = true
+    midgroundGroup.add(column)
+  }
+  root.add(midgroundGroup)
+
+  // FOREGROUND layer: elements close to camera at Z = 2
+  const foregroundGroup = new THREE.Group()
+  foregroundGroup.position.z = DEPTH_LAYERS.FOREGROUND
+  foregroundGroup.name = 'foreground-decor'
+
+  // Add grass cards along the bottom
+  for (let i = 0; i < 10; i++) {
+    const geometry = new THREE.PlaneGeometry(1.5, 0.3)
+    const material = new ToonMaterial({ color: 0x6b8e9f })
+    const grass = new THREE.Mesh(geometry, material)
+    grass.position.set(
+      cameraBounds.minX + 5 + i * 2,
+      -1.5,
+      DEPTH_LAYERS.FOREGROUND
+    )
+    grass.rotation.x = -Math.PI / 2 // horizontal plane facing up
+    grass.castShadow = true
+    grass.receiveShadow = true
+    foregroundGroup.add(grass)
+  }
+  root.add(foregroundGroup)
+}
+
+/* Internal: load a level from a raw object (calls createLevelDataFromJSON then loadLevelFromJSON) */
 export function loadLevel(raw: unknown, paths?: { glb?: string }): LevelLoadResult {
   const levelDataResult = createLevelDataFromJSON(raw)
   if ('error' in levelDataResult) {
@@ -195,13 +260,11 @@ export function loadLevel(raw: unknown, paths?: { glb?: string }): LevelLoadResu
       cameraBounds: { minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity }, meshes: [], enemies: [], triggers: [] }
   }
   const levelData = levelDataResult as LevelData
-  if (paths?.glb) { console.info('[level] GLB path provided — using procedural boxes for now') }
+  if (paths?.glb) { console.info('[level] GLB path provided — using procedural boxes with toon shading') }
   return loadLevelFromJSON(levelData)
 }
 
-/**
- * Convenience: load a level from a JSON file path (relative to project root).
- */
+/* Internal: load a level from a JSON file path (relative to project root). */
 export async function loadLevelFile(filePath: string): Promise<LevelLoadResult> {
   try {
     const response = await fetch(filePath, { cache: 'no-store' })

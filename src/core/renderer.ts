@@ -25,6 +25,7 @@ export class Renderer {
 
   private readonly container: HTMLElement
   private maxPixelRatio: number
+  private resolutionScale = 1
   private readonly resizeListeners = new Set<ResizeListener>()
   private readonly size: ViewportSize = { width: 1, height: 1 }
   private readonly resizeObserver: ResizeObserver
@@ -63,6 +64,12 @@ export class Renderer {
     this.resize()
   }
 
+  /** Step 10.2 — Resolution scale (0.5..1.0) scales the WebGL buffer. */
+  setResolutionScale(value: number): void {
+    this.resolutionScale = Math.min(1, Math.max(0.5, value))
+    this.resize()
+  }
+
   /** Runs the listener immediately with the current size, then on every resize. */
   onResize(listener: ResizeListener): () => void {
     this.resizeListeners.add(listener)
@@ -90,7 +97,8 @@ export class Renderer {
     const width = Math.max(1, this.container.clientWidth || window.innerWidth)
     const height = Math.max(1, this.container.clientHeight || window.innerHeight)
 
-    this.webgl.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.maxPixelRatio))
+    const baseRatio = Math.min(window.devicePixelRatio || 1, this.maxPixelRatio)
+    this.webgl.setPixelRatio(Math.max(0.25, baseRatio * this.resolutionScale))
     this.webgl.setSize(width, height, false)
 
     this.size.width = width

@@ -62,6 +62,8 @@ export class SettingsMenu {
   private readonly muteButton: HTMLButtonElement
   private readonly subtitlesToggle: HTMLInputElement
   private readonly qualitySelect: HTMLSelectElement
+  private readonly resolutionSlider: HTMLInputElement
+  private readonly resolutionValue: HTMLElement
   private readonly controlsList: HTMLElement
   private readonly controlsStatus: HTMLElement
 
@@ -81,6 +83,7 @@ export class SettingsMenu {
       muted: options.audio.isMuted,
       subtitles: false,
       quality: 'high',
+      resolutionScale: 1,
     }
 
     this.root = document.createElement('div')
@@ -120,6 +123,11 @@ export class SettingsMenu {
                 ${QUALITY_OPTIONS.map((option) => `<option value="${option.value}">${option.label}</option>`).join('')}
               </select>
             </div>
+            <div class="settings-menu__row">
+              <label for="settings-resolution">Resolution scale</label>
+              <input id="settings-resolution" class="settings-menu__slider" type="range" min="0.5" max="1" step="0.05" />
+              <span class="settings-menu__value" data-settings-value="resolution">100%</span>
+            </div>
           </section>
 
           <section class="settings-section" aria-label="Accessibility">
@@ -152,6 +160,8 @@ export class SettingsMenu {
     this.muteButton = this.query<HTMLButtonElement>('[data-settings-action="mute"]')
     this.subtitlesToggle = this.query<HTMLInputElement>('#settings-subtitles')
     this.qualitySelect = this.query<HTMLSelectElement>('#settings-quality')
+    this.resolutionSlider = this.query<HTMLInputElement>('#settings-resolution')
+    this.resolutionValue = this.query<HTMLElement>('[data-settings-value="resolution"]')
     this.controlsList = this.query<HTMLElement>('[data-settings-controls]')
     this.controlsStatus = this.query<HTMLElement>('[data-controls-status]')
 
@@ -174,6 +184,11 @@ export class SettingsMenu {
     this.qualitySelect.addEventListener('change', () => {
       const value = this.qualitySelect.value
       this.settings.quality = value === 'low' || value === 'medium' ? value : 'high'
+      this.emitChange()
+    })
+    this.resolutionSlider.addEventListener('input', () => {
+      this.settings.resolutionScale = Math.min(1, Math.max(0.5, Number(this.resolutionSlider.value)))
+      this.resolutionValue.textContent = `${Math.round(this.settings.resolutionScale * 100)}%`
       this.emitChange()
     })
     this.muteButton.addEventListener('click', () => {
@@ -274,6 +289,8 @@ export class SettingsMenu {
     this.sfxValue.textContent = `${Math.round(this.settings.sfxVolume * 100)}%`
     this.subtitlesToggle.checked = this.settings.subtitles
     this.qualitySelect.value = this.settings.quality
+    this.resolutionSlider.value = String(this.settings.resolutionScale)
+    this.resolutionValue.textContent = `${Math.round(this.settings.resolutionScale * 100)}%`
     this.muteButton.textContent = this.settings.muted ? 'Unmute' : 'Mute'
   }
 

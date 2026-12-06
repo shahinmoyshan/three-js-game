@@ -224,7 +224,7 @@ A small, cinematic side-scrolling puzzle-platformer built with three.js. The pla
 
 ---
 
-## Step 10: Polish, Testing, and Release
+## Step 10: Polish, Testing, and Release ✅
 
 **Goal:** a smooth, stable, shippable game.
 

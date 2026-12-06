@@ -309,6 +309,7 @@ interface SessionOptions {
 
   applyAudioSettings(settings)
   applyQuality(settings.quality)
+  renderer.setResolutionScale(settings.resolutionScale)
 
   function syncInput(): void {
     const active = screen === 'playing' && !settingsOpen && !transitioning
@@ -863,6 +864,7 @@ interface SessionOptions {
       saveSettings(next)
       applyAudioSettings(next)
       applyQuality(next.quality)
+      renderer.setResolutionScale(next.resolutionScale)
     },
     onBindingsChange: (bindings) => {
       saveBindings(bindings)

@@ -30,6 +30,7 @@ export interface GameSettings {
   muted: boolean
   subtitles: boolean
   quality: QualityLevel
+  resolutionScale: number
 }
 
 export interface GameSave {
@@ -60,6 +61,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   muted: false,
   subtitles: false,
   quality: 'high',
+  resolutionScale: 1,
 }
 
 export const DEFAULT_PROGRESS: GameProgress = {
@@ -69,6 +71,10 @@ export const DEFAULT_PROGRESS: GameProgress = {
 
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value))
+}
+
+function clampResolutionScale(value: number): number {
+  return Math.min(1, Math.max(0.5, value))
 }
 
 function isQualityLevel(value: unknown): value is QualityLevel {
@@ -87,6 +93,10 @@ function parseSettings(value: unknown): GameSettings {
     muted: typeof candidate.muted === 'boolean' ? candidate.muted : fallback.muted,
     subtitles: typeof candidate.subtitles === 'boolean' ? candidate.subtitles : fallback.subtitles,
     quality: isQualityLevel(candidate.quality) ? candidate.quality : fallback.quality,
+    resolutionScale:
+      typeof candidate.resolutionScale === 'number'
+        ? clampResolutionScale(candidate.resolutionScale)
+        : fallback.resolutionScale,
   }
 }
 

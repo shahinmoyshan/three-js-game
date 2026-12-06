@@ -4,6 +4,7 @@ import { GameLoop } from './core/loop'
 import { Renderer } from './core/renderer'
 import { Player } from './entities/player'
 import { Companion } from './entities/companion'
+import { Enemy, type EnemyWaypoint, type HidingSpot } from './entities/enemies'
 import { DebugPanel } from './ui/debug-panel'
 import { InputManager } from './core/input'
 import { CameraRig, FreeFlyCamera } from './core/camera'
@@ -26,6 +27,12 @@ addLighting(scene)
   if (loadResult.success) {
     scene.add(loadResult.root)
 
+    // Build hiding spots from level geometry (platforms named 'hiding')
+    const hidingSpotData: HidingSpot[] = [
+      { minX: 6, minY: -0.5, maxX: 8, maxY: 1.5 },
+      { minX: 26, minY: -0.5, maxX: 28, maxY: 1.5 },
+    ]
+
     const colliders = new ColliderDebugView()
     scene.add(colliders.root)
 
@@ -42,6 +49,24 @@ addLighting(scene)
     } })
     scene.add(player.mesh)
 
+    // Create enemies from level data
+    const enemies: Enemy[] = []
+    for (const enemyData of loadResult.enemies || []) {
+      const waypoints: EnemyWaypoint[] = enemyData.waypoints || [
+        { x: enemyData.spawn.x, y: enemyData.spawn.y }
+      ]
+      const enemy = new Enemy({
+        spawn: enemyData.spawn,
+        tuning: {
+          visionRange: enemyData.visionRange ?? 12,
+          visionAngle: enemyData.visionAngle ?? 90,
+        },
+        waypoints,
+      })
+      scene.add(enemy.mesh)
+      enemies.push(enemy)
+    }
+
     const companion = new Companion({ spawn: { x: loadResult.spawn.x - 3, y: loadResult.spawn.y }, tuning: {
       followDistance: 3.0,
       followHeightOffset: 0.5,
@@ -49,6 +74,7 @@ addLighting(scene)
     scene.add(companion.mesh)
     scene.userData = scene.userData || {}
     scene.userData.companion = companion
+    scene.userData.enemies = enemies
 
     const cameraRig = new CameraRig()
     cameraRig.setBounds(loadResult.cameraBounds)
@@ -77,10 +103,11 @@ addLighting(scene)
       } else if (event.action === 'crouch') {
         // Crouch toggle is handled in the player update loop;
         // we just record the input here for potential future use.
+      } else if (event.action === 'distractEnemies') {
+        // Distract all enemies via companion noise or thrown object
+        enemies.forEach(enemy => enemy.distract())
       }
     })
-
-    // Companion reference available via scene.userData.companion
 
     const loop = new GameLoop({
       onFrame: () => { input.update() },
@@ -94,6 +121,22 @@ addLighting(scene)
           companion.update(delta, input, player.position)
         }
 
+        // Update enemies
+        const playerPos = player.position
+        for (const enemy of enemies) {
+          enemy.update(delta, { colliders: loadResult.colliders }, playerPos, hidingSpotData)
+        }
+
+        // Check if any enemy has detected the player (caught)
+        const caught = enemies.some(enemy => enemy.getDetectionMeter() >= enemy.tuning.detectionThreshold)
+        if (caught) {
+          // Player was caught – respawn at last checkpoint (spawn point)
+          player.respawn()
+          // Reset all enemies' detection and state
+          enemies.forEach(e => e.resetState())
+          console.info('[game] Player caught! Respawned at checkpoint.')
+        }
+
         freeFly.update(delta)
       },
       onRender: (_alpha, frameDelta) => {
@@ -102,7 +145,8 @@ addLighting(scene)
         const { calls, triangles } = renderer.webgl.info.render
         const crouchState = player.isCrouching ? 'crouching' : 'standing'
         const companionState = companion ? 'active' : 'none'
-        debugPanel.setStats({ fps: loop.stats.fps, updatesPerSecond: loop.stats.updatesPerSecond, frameTimeMs: frameDelta * 1000, drawCalls: calls, triangles, playerState: describePlayer(player), crouchState, companionState })
+        const enemyStates = enemies.map(e => e.animationStateValue).join(', ')
+        debugPanel.setStats({ fps: loop.stats.fps, updatesPerSecond: loop.stats.updatesPerSecond, frameTimeMs: frameDelta * 1000, drawCalls: calls, triangles, playerState: describePlayer(player), crouchState, companionState, enemyStates })
       },
     })
     loop.start()
@@ -150,7 +194,10 @@ function fallbackSetup() {
       const { calls, triangles } = renderer.webgl.info.render
       const crouchState = player.isCrouching ? 'crouching' : 'standing'
       const companionState = scene.userData?.companion ? 'active' : 'none'
-      debugPanel.setStats({ fps: loop.stats.fps, updatesPerSecond: loop.stats.updatesPerSecond, frameTimeMs: frameDelta * 1000, drawCalls: calls, triangles, playerState: describePlayer(player), crouchState, companionState })
+      const enemyStates = scene.userData.enemies && scene.userData.enemies.length > 0
+        ? scene.userData.enemies.map((e: any) => e.animationStateValue).join(', ')
+        : '--'
+      debugPanel.setStats({ fps: loop.stats.fps, updatesPerSecond: loop.stats.updatesPerSecond, frameTimeMs: frameDelta * 1000, drawCalls: calls, triangles, playerState: describePlayer(player), crouchState, companionState, enemyStates })
     },
   })
   loop.start()

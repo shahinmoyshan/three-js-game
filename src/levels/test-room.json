@@ -10,9 +10,29 @@
     { "minX": 24.5, "minY": -1.6, "maxX": 31, "maxY": 2.2, "color": 0x55757d, "name": "gap-landing" },
     { "minX": 31, "minY": -1.6, "maxX": 36, "maxY": 3.6, "color": 0x3b5861, "name": "step-high" },
     { "minX": 36, "minY": -1.6, "maxX": 37.5, "maxY": 8, "color": 0x6b8a8e, "name": "end-wall" },
-    { "minX": -9.5, "minY": -1.6, "maxX": -8, "maxY": 8, "color": 0x6b8a8e, "name": "left-wall" }
+    { "minX": -9.5, "minY": -1.6, "maxX": -8, "maxY": 8, "color": 0x6b8a8e, "name": "left-wall" },
+    // Hiding spot (tall grass/foliage) - breaks line of sight
+    { "minX": 6, "minY": -0.5, "maxX": 8, "maxY": 1.5, "color": 0x5a7a8e, "name": "hiding-grass" },
+    { "minX": 26, "minY": -0.5, "maxX": 28, "maxY": 1.5, "color": 0x5a7a8e, "name": "hiding-grass-2" }
   ],
   "spawn": { "x": -5, "y": 0.05 },
   "deathY": -3,
-  "cameraBounds": { "minX": -3, "maxX": 31, "minY": 1.2, "maxY": 5.2 }
+  "cameraBounds": { "minX": -3, "maxX": 31, "minY": 1.2, "maxY": 5.2 },
+  "enemies": [
+    {
+      "id": "patrol-1",
+      "type": "patrol",
+      "spawn": { "x": 15, "y": 0.05 },
+      "waypoints": [ { "x": 15, "y": 0.05 }, { "x": 25, "y": 0.05 } ],
+      "visionRange": 12,
+      "visionAngle": 90
+    },
+    {
+      "id": "watcher-1",
+      "type": "watcher",
+      "spawn": { "x": 30, "y": 3.0 },
+      "visionRange": 15,
+      "visionAngle": 110
+    }
+  ]
 }

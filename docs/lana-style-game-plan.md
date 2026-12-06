@@ -138,7 +138,7 @@ A small, cinematic side-scrolling puzzle-platformer built with three.js. The pla
 
 ---
 
-## Step 5: Enemies and Stealth
+## Step 5: Enemies and Stealth ✅
 
 **Goal:** simple, readable threats that create tension.
 

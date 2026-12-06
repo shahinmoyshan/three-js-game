@@ -20,6 +20,14 @@ export interface LevelLoadResult {
   deathY: number
   cameraBounds: { minX: number; maxX: number; minY: number; maxY: number }
   meshes: THREE.Mesh[]
+  /** Enemy definitions loaded from the level JSON. */
+  enemies: Array<{
+    id: string
+    spawn: { x: number; y: number }
+    waypoints?: Array<{ x: number; y: number }>
+    visionRange?: number
+    visionAngle?: number
+  }>
 }
 
 /* Step 2.5: Debug level selector utilities */
@@ -58,6 +66,7 @@ export function selectLevel(levelValue: string): Promise<LevelLoadResult> {
       spawn: { x: 0, y: 0 }, deathY: -3,
       cameraBounds: { minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity },
       meshes: [],
+      enemies: [],
     })
   }
   currentLevelIndex = DEFAULT_LEVELS.indexOf(option)
@@ -106,6 +115,7 @@ export function loadLevelFromJSON(data: LevelData): LevelLoadResult {
     success: true, root: root, colliders: colliders,
     spawn: data.spawn, deathY: data.deathY,
     cameraBounds: data.cameraBounds, meshes: meshes,
+    enemies: data.enemies,
   }
 }
 
@@ -119,7 +129,7 @@ export function loadLevel(raw: unknown, paths?: { glb?: string }): LevelLoadResu
     const root = new THREE.Group()
     root.name = 'level-error'
     return { success: false, error: levelDataResult.error, root, colliders: [], spawn: { x: 0, y: 0 }, deathY: -3,
-      cameraBounds: { minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity }, meshes: [] }
+      cameraBounds: { minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity }, meshes: [], enemies: [] }
   }
   const levelData = levelDataResult as LevelData
   if (paths?.glb) { console.info('[level] GLB path provided — using procedural boxes for now') }
@@ -140,6 +150,6 @@ export async function loadLevelFile(filePath: string): Promise<LevelLoadResult> 
     const root = new THREE.Group()
     root.name = 'level-error'
     return { success: false, error: error instanceof Error ? error.message : String(error), root, colliders: [], spawn: { x: 0, y: 0 }, deathY: -3,
-      cameraBounds: { minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity }, meshes: [] }
+      cameraBounds: { minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity }, meshes: [], enemies: [] }
   }
 }

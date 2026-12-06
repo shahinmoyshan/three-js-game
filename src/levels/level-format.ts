@@ -8,6 +8,20 @@
 
 import * as THREE from 'three'
 
+/** Enemy data parsed from level JSON. */
+export interface EnemyLevelData {
+  /** Unique enemy identifier. */
+  id: string
+  /** Spawn position. */
+  spawn: { x: number; y: number }
+  /** Optional waypoints for patrol enemies. */
+  waypoints?: Array<{ x: number; y: number }>
+  /** Optional vision range. */
+  visionRange?: number
+  /** Optional vision angle. */
+  visionAngle?: number
+}
+
 /** A 2D axis-aligned box on the gameplay plane (Z is ignored). */
 export interface StaticCollider {
   minX: number
@@ -48,6 +62,8 @@ export interface LevelData {
     playerHalfWidth: number
     playerHalfHeight: number
   }>
+  /** Optional enemy data. */
+  enemies: EnemyLevelData[]
 }
 
 /** Result from loading a level, before assets are fully resolved. */
@@ -68,6 +84,8 @@ export interface LevelLoadResult {
   cameraBounds: { minX: number; maxX: number; minY: number; maxY: number }
   /** Meshes that were created (for cleanup/debug). */
   meshes: THREE.Mesh[]
+  /** Enemy definitions loaded from the level JSON. */
+  enemies: EnemyLevelData[]
 }
 
 /**
@@ -148,6 +166,23 @@ export function createLevelDataFromJSON(
     maxY: typeof cbRaw.maxY === 'number' ? cbRaw.maxY : 0,
   }
 
+  // Validate enemies
+  const rawEnemies = obj.enemies as EnemyLevelData[] | undefined
+  let enemies: EnemyLevelData[] = []
+  if (Array.isArray(rawEnemies)) {
+    for (const e of rawEnemies) {
+      if (e.id && typeof e.spawn === 'object') {
+        enemies.push({
+          id: e.id,
+          spawn: { x: e.spawn.x, y: e.spawn.y },
+          waypoints: e.waypoints,
+          visionRange: e.visionRange,
+          visionAngle: e.visionAngle,
+        })
+      }
+    }
+  }
+
   return {
     id: typeof obj.id === 'string' ? obj.id : 'unknown',
     name: typeof obj.name === 'string' ? obj.name : 'Unnamed Level',
@@ -159,6 +194,7 @@ export function createLevelDataFromJSON(
       playerHalfWidth: number
       playerHalfHeight: number
     }>,
+    enemies,
   }
 }
 
@@ -227,5 +263,6 @@ export function loadLevelFromJSON(
     deathY: data.deathY,
     cameraBounds: data.cameraBounds,
     meshes,
+    enemies: data.enemies,
   }
 }

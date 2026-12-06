@@ -10,6 +10,8 @@ export interface DebugStats {
   crouchState: string
   /** Companion status: "active" or "none". */
   companionState: string
+  /** Enemy animation states. */
+  enemyStates: string
 }
 
 export interface DebugPanelOptions {
@@ -62,6 +64,7 @@ export class DebugPanel {
         <div><dt>Triangles</dt><dd data-stat="triangles">—</dd></div>
         <div><dt>Player</dt><dd data-stat="player">—</dd></div>
         <div><dt>Crouch</dt><dd data-stat="crouch">—</dd></div>
+        <div><dt>Enemies</dt><dd data-stat="enemies">—</dd></div>
       </dl>
       <p class="debug-panel__input">
         <span>Last input</span>
@@ -148,6 +151,7 @@ export class DebugPanel {
     this.trianglesElement.textContent = stats.triangles.toLocaleString()
     this.playerElement.textContent = stats.playerState
     this.crouchElement.textContent = stats.crouchState
+    this.query('[data-stat="enemies"]').textContent = stats.enemyStates
     this.crouchElement.textContent = stats.crouchState
   }
 
